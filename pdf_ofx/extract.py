@@ -239,6 +239,26 @@ def _configure_tesseract(pytesseract) -> None:
                 if (d / "tessdata" / "por.traineddata").is_file():
                     os.environ["TESSDATA_PREFIX"] = str(d / "tessdata")
                     break
+    prefix = os.environ.get("TESSDATA_PREFIX")
+    if prefix and not prefix.isascii():
+        # Tesseract handles paths and messages in the ANSI code page: a user folder like
+        # C:\Users\Álvaro makes it fail and pytesseract then dies decoding its message as UTF-8.
+        # The 8.3 short name (C:\Users\LVARO~1\...) is plain ASCII.
+        short = short_path(prefix)
+        if short.isascii():
+            os.environ["TESSDATA_PREFIX"] = short
+
+
+def short_path(path: str) -> str:
+    """Windows 8.3 short form of an existing path (ASCII even for accented folder names);
+    the path unchanged elsewhere or when short names are disabled."""
+    if os.name != "nt":
+        return path
+    import ctypes
+
+    buf = ctypes.create_unicode_buffer(1024)
+    n = ctypes.windll.kernel32.GetShortPathNameW(str(path), buf, len(buf))
+    return buf.value if 0 < n < len(buf) else path
 
 
 def _ocr_tesseract(img, scale: float) -> list[Word]:
@@ -261,8 +281,13 @@ def _ocr_tesseract(img, scale: float) -> list[Word]:
             langs = "eng"
     except Exception:  # pragma: no cover
         pass
-    data = pytesseract.image_to_data(img, lang=langs, config="--psm 6 -c preserve_interword_spaces=1",
-                                     output_type=pytesseract.Output.DICT)
+    try:
+        data = pytesseract.image_to_data(img, lang=langs, config="--psm 6 -c preserve_interword_spaces=1",
+                                         output_type=pytesseract.Output.DICT)
+    except UnicodeDecodeError as exc:  # Tesseract's own error message, in the ANSI code page
+        raise RuntimeError("o Tesseract não conseguiu abrir os dados do idioma "
+                           f"('{langs}') em {os.environ.get('TESSDATA_PREFIX') or 'tessdata'}: "
+                           "confira se o arquivo por.traineddata está nessa pasta") from exc
     _reread_dates(img, data, pytesseract)
     words = []
     for i, text in enumerate(data["text"]):

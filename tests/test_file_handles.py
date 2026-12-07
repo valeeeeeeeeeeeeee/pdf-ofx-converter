@@ -63,6 +63,33 @@ def test_failed_upload_reports_real_error_and_cleans_up(tmp_path, monkeypatch):
     assert _temp_dirs() == before
 
 
+@pytest.mark.skipif(os.name != "nt", reason="Windows code-page behaviour")
+def test_accented_tessdata_path_is_made_ascii(tmp_path, monkeypatch):
+    import pytesseract
+
+    d = tmp_path / "Álvaro" / "tessdata"
+    d.mkdir(parents=True)
+    monkeypatch.setenv("TESSDATA_PREFIX", str(d))
+    extract._configure_tesseract(pytesseract)
+    prefix = os.environ["TESSDATA_PREFIX"]
+    if extract.short_path(str(d)) == str(d):
+        pytest.skip("8.3 short names disabled on this volume")
+    assert prefix.isascii() and os.path.samefile(prefix, d)
+
+
+def test_tesseract_message_decode_error_becomes_readable(monkeypatch):
+    import pytesseract
+
+    def bad(*a, **k):
+        raise UnicodeDecodeError("utf-8", b"Error opening data file C:\\Users\\\xc1lvaro", 33, 34, "invalid start byte")
+
+    monkeypatch.setattr(pytesseract, "image_to_data", bad)
+    monkeypatch.setattr(pytesseract, "get_tesseract_version", lambda: "5")
+    monkeypatch.setattr(pytesseract, "get_languages", lambda config="": ["por"])
+    with pytest.raises(RuntimeError, match="Tesseract não conseguiu abrir os dados do idioma"):
+        extract._ocr_tesseract(Image.new("L", (10, 10), 255), 1.0)
+
+
 def test_remove_tree_never_raises(tmp_path, monkeypatch):
     d = tmp_path / "x"
     d.mkdir()
