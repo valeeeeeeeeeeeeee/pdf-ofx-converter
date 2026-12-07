@@ -293,3 +293,42 @@ def test_balance_mismatch_is_reported(tmp_path):
     ])
     assert st.check.status == "mismatch"
     assert any("não conferem" in w for w in st.warnings)
+
+
+# ---------------------------------------------------------------- Inter
+
+INTER_ROWS = [
+    "inter                                   Solicitado em: 10/11/2025 - 19h11",
+    "FULANA DE TAL",
+    "CPF/CNPJ: ***.123.456-**  Instituição: Banco Inter, Agência: 0001-9, Conta: 1234567-8",
+    "Período: 01/10/2025 a 31/10/2025",
+    [(40, "Saldo total"), (150, "Saldo disponível:"), (260, "Saldo bloqueado:")],
+    [(40, "R$ 2.000,00"), (150, "R$ 2.000,00"), (260, "R$ 0,00")],
+    [(40, "2 de Outubro de 2025 Saldo do dia: R$ 0,50"), (400, "Valor"), (470, "Saldo por transação")],
+    [(45, 'Pix enviado: "Cp :12345678-Fulano de Tal"'), (400, "-R$ 35,00"), (480, "-R$ 34,50")],
+    [(45, 'Resgate: "CDB PORQUINHO BANCO INTER S A"'), (400, "R$ 35,00"), (480, "R$ 0,50")],
+    [(40, "6 de Outubro de 2025 Saldo do dia: R$ 1.120,50")],
+    [(45, 'Aplicacao: "CDB PORQUINHO BANCO INTER S A"'), (400, "-R$ 380,00"), (480, "-R$ 379,50")],
+    [(45, 'Pix recebido: "Cp :87654321-EMPRESA EXEMPLO LTDA"'), (400, "R$ 1.500,00"), (480, "R$ 1.120,50")],
+    "Fale com a gente",
+    [(40, "SAC: 0800 000 0000 (opção 09)"), (200, "Ouvidoria: 0800 000 0001")],
+    PAGE,
+    # OCR misreads seen on a real scan: "Saldo do cia", "RS" for "R$", ";" for ":"
+    [(40, "8 de Outubro de 2025 Saldo do cia: R$ 1.115,50")],
+    [(45, 'Debito automatico; "108511545"'), (400, "-R$ 5,00"), (480, "RS 1.115,50")],
+]
+
+
+def test_inter_day_headers_without_opening_line(tmp_path):
+    st = run(tmp_path, INTER_ROWS)
+    assert st.bank_code == "077" and st.kind == "checking" and st.layout == "inter-extrato"
+    assert [(t.date, t.amount) for t in st.transactions] == [
+        (date(2025, 10, 2), D("-35.00")), (date(2025, 10, 2), D("35.00")),
+        (date(2025, 10, 6), D("-380.00")), (date(2025, 10, 6), D("1500.00")),
+        (date(2025, 10, 8), D("-5.00"))]
+    # the "Saldo total" block is today's balance, not the period's
+    assert st.opening_balance == D("0.50") and st.closing_balance == D("1115.50")
+    assert st.check.status == "ok", st.check.detail
+    assert st.account == "1234567-8" and st.branch == "0001"
+    assert st.transactions[0].description == "Pix enviado: Fulano de Tal"
+    assert st.transactions[3].description == "Pix recebido: EMPRESA EXEMPLO LTDA"
