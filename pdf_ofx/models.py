@@ -104,6 +104,7 @@ class Statement:
     warnings: list[str] = field(default_factory=list)
     used_ocr: bool = False
     check: object | None = None  # validate.CheckResult
+    checkpoints: list = field(default_factory=list)  # (date, balance) pairs printed in the PDF
 
     @property
     def flagged(self) -> list[Transaction]:

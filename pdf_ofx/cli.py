@@ -72,6 +72,13 @@ def cmd_banks(args) -> int:
     return 0
 
 
+def cmd_ui(args) -> int:
+    from .web import serve
+
+    serve(port=args.port, open_browser=not args.no_browser)
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="pdf-ofx", description="Converte extratos e faturas (PDF/imagem) em OFX.")
     p.add_argument("--version", action="version", version=__version__)
@@ -115,6 +122,11 @@ def build_parser() -> argparse.ArgumentParser:
     du.add_argument("--columns", action="store_true", help="lê cada página como duas colunas")
     du.add_argument("--positions", action="store_true", help="mostra a posição x de cada palavra")
     du.set_defaults(func=cmd_dump)
+
+    u = sub.add_parser("ui", help="abre a interface no navegador (local, nada sai do computador)")
+    u.add_argument("--port", type=int, default=8765)
+    u.add_argument("--no-browser", action="store_true", help="não abre o navegador automaticamente")
+    u.set_defaults(func=cmd_ui)
 
     b = sub.add_parser("banks", help="lista os bancos suportados")
     b.set_defaults(func=cmd_banks)

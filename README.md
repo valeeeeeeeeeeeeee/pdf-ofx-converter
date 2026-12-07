@@ -1,5 +1,7 @@
 # pdf-ofx-converter
 
+*Em português: [LEIAME.md](LEIAME.md).*
+
 Converts Brazilian bank statements (*extratos*) and credit-card bills (*faturas*) from PDF, scanned PDF or photo (JPG/PNG) into OFX 1.0.2, and prints a summary to review before importing.
 
 Supported banks (13): Caixa, Nubank, Bradesco, Itaú, Banco do Brasil, Santander, Mercado Pago, PicPay, Inter, PagBank, C6, BTG and Sicoob. Anything else goes through a generic parser with every row flagged for review. Layout research and confidence per bank: [docs/research/formats.md](docs/research/formats.md).
@@ -15,6 +17,10 @@ pip install -e '.[ocr]'     # + OCR with Tesseract
 #   Windows:       https://github.com/UB-Mannheim/tesseract/wiki (select Portuguese)
 pip install -e '.[rapidocr]'  # optional second OCR engine (--ocr-engine rapidocr)
 ```
+
+## Local UI
+
+`pdf-ofx ui` opens a page on 127.0.0.1: drag and drop several PDFs/photos, review and edit the rows (balance check re-runs on each edit), then download each OFX or a zip. See [LEIAME.md](LEIAME.md).
 
 ## Use
 

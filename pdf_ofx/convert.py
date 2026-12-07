@@ -108,6 +108,7 @@ def convert_document(doc: Document, opts: Options | None = None) -> Statement:
         layout=layout,
         warnings=warnings,
         used_ocr=doc.used_ocr,
+        checkpoints=list(res.checkpoints),
     )
     if kind == "checking" and ctx.period:
         st.period_start, st.period_end = ctx.period

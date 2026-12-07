@@ -36,9 +36,10 @@ def to_dict(st: Statement) -> dict:
         "used_ocr": st.used_ocr,
         "warnings": st.warnings,
         "transactions": [
-            {"date": t.date.isoformat(), "amount": str(t.amount), "description": t.description,
-             "memo": t.memo, "flags": t.flags, "sign_source": t.sign_source}
-            for t in st.transactions
+            {"ref": i, "date": t.date.isoformat(), "amount": str(t.amount), "description": t.description,
+             "memo": t.memo, "flags": t.flags, "sign_source": t.sign_source,
+             "balance": None if t.balance is None else str(t.balance)}
+            for i, t in enumerate(st.transactions)
         ],
     }
 

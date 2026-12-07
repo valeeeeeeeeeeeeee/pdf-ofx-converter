@@ -20,9 +20,13 @@ dev = ["pytest>=8", "reportlab>=4", "ofxtools>=0.9", "pytesseract>=0.3.10"]
 
 [project.scripts]
 pdf-ofx = "pdf_ofx.cli:main"
+pdf-ofx-ui = "pdf_ofx.web:main"
 
 [tool.setuptools.packages.find]
 include = ["pdf_ofx*"]
+
+[tool.setuptools.package-data]
+pdf_ofx = ["webui/*.html"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
