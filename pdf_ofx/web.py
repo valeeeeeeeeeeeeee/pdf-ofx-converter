@@ -8,8 +8,10 @@ import io
 import json
 import logging
 import secrets
+import shutil
 import tempfile
 import threading
+import time
 import webbrowser
 import zipfile
 from dataclasses import dataclass, field
@@ -68,19 +70,40 @@ def ofx_name(filename: str) -> str:
     return (Path(filename).stem or "extrato") + ".ofx"
 
 
+def remove_tree(path: Path, attempts: int = 5, delay: float = 0.1) -> bool:
+    """Delete a temp folder without ever raising. On Windows a file can stay locked for a moment
+    (antivirus/indexer scanning it), and a failed cleanup must not hide the real result or error."""
+    for i in range(attempts):
+        try:
+            shutil.rmtree(path)
+            return True
+        except FileNotFoundError:
+            return True
+        except OSError as exc:
+            if i == attempts - 1:
+                log.warning("não foi possível apagar %s: %s", path, exc)
+                return False
+            time.sleep(delay * (i + 1))
+    return False
+
+
 def convert_item(item: Item, opts: dict) -> dict:
     """Convert (or re-convert with new options) one uploaded file; returns the UI payload."""
     suffix = Path(item.filename).suffix.lower()
     if suffix not in ALLOWED_SUFFIXES:
         raise ValueError(f"tipo de arquivo não suportado: {suffix or '(sem extensão)'}")
     password = opts.get("password") or item.password
-    with _convert_lock, tempfile.TemporaryDirectory(prefix="pdf-ofx-") as tmp:
-        path = Path(tmp) / ("input" + suffix)
-        path.write_bytes(item.data)
-        doc = load_document(path, password=password, ocr=opts.get("ocr") or "auto",
-                            ocr_engine=opts.get("ocr_engine") or "tesseract")
-        st = convert_document(doc, Options(bank=opts.get("bank") or None, kind=opts.get("kind") or None,
-                                           exclude_sweeps=bool(opts.get("exclude_sweeps"))))
+    with _convert_lock:
+        tmp = Path(tempfile.mkdtemp(prefix="pdf-ofx-"))
+        try:
+            path = tmp / ("input" + suffix)
+            path.write_bytes(item.data)
+            doc = load_document(path, password=password, ocr=opts.get("ocr") or "auto",
+                                ocr_engine=opts.get("ocr_engine") or "tesseract")
+            st = convert_document(doc, Options(bank=opts.get("bank") or None, kind=opts.get("kind") or None,
+                                               exclude_sweeps=bool(opts.get("exclude_sweeps"))))
+        finally:
+            remove_tree(tmp)
     item.password = password
     item.statement = st
     return payload(st, item)
@@ -281,9 +304,29 @@ def _quote(name: str) -> str:
     return quote(name, safe="")
 
 
+def running_instance(host: str, port: int, timeout: float = 1.0) -> str | None:
+    """URL of a pdf-ofx UI of this same version already serving on ``port``, else None.
+    A different version (an old copy left open after an update) is not reused."""
+    import urllib.request
+
+    url = f"http://{'[::1]' if host == '::1' else host}:{port}/"
+    try:
+        with urllib.request.urlopen(url + "health", timeout=timeout) as r:
+            info = json.loads(r.read().decode("utf-8"))
+    except Exception:
+        return None
+    return url if info.get("ok") and info.get("version") == __version__ else None
+
+
 def serve(host: str = "127.0.0.1", port: int = 8765, open_browser: bool = True) -> None:
     if host not in ("127.0.0.1", "localhost", "::1"):
         raise SystemExit("por segurança a interface só escuta no próprio computador (127.0.0.1)")
+    running = running_instance(host, port)
+    if running:  # already open (e.g. its window was left behind): reuse it instead of starting a 2nd copy
+        print(f"pdf-ofx {__version__}: a interface já está aberta em {running}")
+        if open_browser:
+            webbrowser.open(running)
+        return
     token = secrets.token_urlsafe(24)
     store = Store()
     httpd = None

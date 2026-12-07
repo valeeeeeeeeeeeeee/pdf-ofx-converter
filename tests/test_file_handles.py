@@ -1,0 +1,92 @@
+"""Uploads are written to a temp folder that must always be deleted, even when conversion fails.
+
+On Windows an open file can't be deleted: a PDF left open after an OCR error made the temp cleanup
+fail with WinError 32, which hid the real error and broke every later upload.
+"""
+import glob
+import os
+import tempfile
+import threading
+from http.server import ThreadingHTTPServer
+
+import pytest
+from PIL import Image, ImageDraw
+
+from pdf_ofx import __version__, extract
+from pdf_ofx.extract import load_document
+from pdf_ofx.web import Item, Store, convert_item, make_handler, remove_tree, running_instance
+
+
+def _scanned_pdf(path):
+    img = Image.new("RGB", (1240, 1754), "white")
+    ImageDraw.Draw(img).text((100, 100), "EXTRATO 01/01/2026 PIX 10,00", fill="black")
+    img.save(path, "PDF", resolution=150)
+    return path
+
+
+def _temp_dirs():
+    return set(glob.glob(os.path.join(tempfile.gettempdir(), "pdf-ofx-*")))
+
+
+def _boom(*a, **k):
+    raise RuntimeError("OCR indisponível")
+
+
+@pytest.mark.parametrize("loader", ["pdfplumber", "pdfium"])
+def test_ocr_error_leaves_no_open_file(tmp_path, monkeypatch, loader):
+    pdf = _scanned_pdf(tmp_path / "scan.pdf")
+    monkeypatch.setattr(extract, "ocr_image", _boom)
+    if loader == "pdfium":
+        monkeypatch.setattr(extract, "_load_with_pdfplumber", _boom)
+    with pytest.raises(RuntimeError, match="OCR"):
+        load_document(pdf)
+    os.remove(pdf)  # PermissionError on Windows if a handle leaked
+
+
+def test_image_file_is_closed(tmp_path, monkeypatch):
+    png = tmp_path / "foto.png"
+    Image.new("RGB", (200, 100), "white").save(png, dpi=(300, 300))
+    monkeypatch.setattr(extract, "ocr_image", lambda img, scale, engine: [])
+    doc = load_document(png)
+    assert doc.pages[0].width == pytest.approx(200 * 72 / 300, rel=1e-3)
+    os.remove(png)
+
+
+def test_failed_upload_reports_real_error_and_cleans_up(tmp_path, monkeypatch):
+    data = _scanned_pdf(tmp_path / "scan.pdf").read_bytes()
+    monkeypatch.setattr(extract, "ocr_image", _boom)
+    before = _temp_dirs()
+    item = Item(filename="extrato.pdf", data=data)
+    for _ in range(2):  # the same file again must give the same (real) error
+        with pytest.raises(RuntimeError, match="OCR indisponível"):
+            convert_item(item, {})
+    assert _temp_dirs() == before
+
+
+def test_remove_tree_never_raises(tmp_path, monkeypatch):
+    d = tmp_path / "x"
+    d.mkdir()
+    (d / "f").write_text("a")
+
+    def locked(*a, **k):
+        raise PermissionError(32, "in use")
+
+    monkeypatch.setattr("pdf_ofx.web.shutil.rmtree", locked)
+    assert remove_tree(d, attempts=2, delay=0) is False
+    monkeypatch.undo()
+    assert remove_tree(d) is True and not d.exists()
+    assert remove_tree(d) is True  # already gone
+
+
+def test_running_instance_detects_same_version():
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(Store(), "t", set()))
+    port = httpd.server_address[1]
+    httpd.RequestHandlerClass = make_handler(Store(), "t", {f"127.0.0.1:{port}"})
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        assert running_instance("127.0.0.1", port) == f"http://127.0.0.1:{port}/"
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+    assert running_instance("127.0.0.1", port, timeout=0.3) is None
+    assert __version__
