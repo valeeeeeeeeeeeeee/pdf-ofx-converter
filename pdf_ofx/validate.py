@@ -35,6 +35,8 @@ def flag_out_of_order(st: Statement) -> int:
         p, t, nx = ts[i - 1], ts[i], ts[i + 1]
         if re.search(r"\b\d{1,2}\s*/\s*\d{1,2}\b|PARC", t.memo.upper()):
             continue
+        if st.kind == "card" and st.due_date and t.date == st.due_date:
+            continue  # undated bill fees (IOF, encargos) are posted on the due date
         if (t.date < p.date and nx.date >= p.date) or (t.date > nx.date and nx.date >= p.date):
             t.flags.append("data fora de ordem (confira)")
             n += 1

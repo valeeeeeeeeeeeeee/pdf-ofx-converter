@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from pathlib import Path
 
 from .models import Document, Line, Page, Word
@@ -12,6 +13,7 @@ log = logging.getLogger(__name__)
 IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp", ".webp"}
 MIN_CHARS_FOR_TEXT_PAGE = 25
 OCR_DPI = 300
+UPSCALE_WIDTH = 1800  # px; low-resolution scans are upscaled to about this width
 
 
 class PasswordRequired(Exception):
@@ -152,8 +154,8 @@ def _preprocess(img):
     angle = estimate_skew(g)
     if abs(angle) >= 0.1:
         g = g.rotate(angle, resample=3, expand=True, fillcolor=255)
-    if g.width < 1800:  # low-resolution scans/photos: upscale so Tesseract sees ~300 DPI text
-        f = 1800 / g.width
+    if g.width < UPSCALE_WIDTH:  # low-resolution scans/photos: upscale so Tesseract sees ~300 DPI text
+        f = UPSCALE_WIDTH / g.width
         g = g.resize((int(g.width * f), int(g.height * f)), resample=3)
     return g
 
@@ -213,6 +215,7 @@ def _ocr_tesseract(img, scale: float) -> list[Word]:
         pass
     data = pytesseract.image_to_data(img, lang=langs, config="--psm 6 -c preserve_interword_spaces=1",
                                      output_type=pytesseract.Output.DICT)
+    _reread_dates(img, data, pytesseract)
     words = []
     for i, text in enumerate(data["text"]):
         text = (text or "").strip()
@@ -226,6 +229,46 @@ def _ocr_tesseract(img, scale: float) -> list[Word]:
         x, y, w, h = data["left"][i], data["top"][i], data["width"][i], data["height"][i]
         words.append(Word(normalize(fix_ocr_token(text)), x / scale, (x + w) / scale, y / scale, (y + h) / scale))
     return words
+
+
+_AMOUNT_TOKEN = re.compile(r"\d,\d{2}[-+CD*]?$")
+_DATE_TOKEN = re.compile(r"\d{1,2}/\d{1,2}")
+_SUSPECT_DATE = re.compile(r"^(?=(?:\D*\d){2})[0-9OolISBhH.\-]{3,7}$")
+_READ_DATE = re.compile(r"^(?:\d{1,4}\s?)?\d{1,2}/\d{1,2}(?:/\d{2,4})?$")
+
+
+def _reread_dates(img, data, pytesseract) -> None:
+    """Tesseract sometimes drops the slash of a short date next to another number ("2 15/10" read
+    as "2 150"). On a line that has an amount but no date, re-read the first numeric tokens alone
+    with a digits-and-slash whitelist, and keep the result only if it is a date. Edits ``data``."""
+    lines: dict[tuple, list[int]] = {}
+    for i, text in enumerate(data["text"]):
+        if (text or "").strip():
+            lines.setdefault((data["block_num"][i], data["par_num"][i], data["line_num"][i]), []).append(i)
+    for idx in lines.values():
+        texts = [data["text"][i].strip() for i in idx]
+        if not any(_AMOUNT_TOKEN.search(t) for t in texts) or any(_DATE_TOKEN.search(t) for t in texts[:2]):
+            continue
+        for pos, i in enumerate(idx[:3]):
+            if not _SUSPECT_DATE.match(texts[pos]) or _AMOUNT_TOKEN.search(texts[pos]):
+                continue
+            h = data["height"][i]
+            left = data["left"][idx[pos - 1]] + data["width"][idx[pos - 1]] + 2 if pos else data["left"][i] - h
+            right = data["left"][idx[pos + 1]] - 2 if pos + 1 < len(idx) else data["left"][i] + data["width"][i] + h
+            box = (max(left, 0), max(data["top"][i] - h // 3, 0), min(right, img.width),
+                   min(data["top"][i] + h + h // 3, img.height))
+            if box[2] - box[0] < 4:
+                continue
+            try:
+                got = pytesseract.image_to_string(
+                    img.crop(box), config="--psm 7 -c tessedit_char_whitelist=0123456789/").strip()
+            except Exception:  # pragma: no cover
+                continue
+            got = re.sub(r"\s+", "", got)
+            if _READ_DATE.match(got):
+                log.debug("OCR date re-read: %r -> %r", texts[pos], got)
+                data["text"][i] = got
+                break
 
 
 def _ocr_rapid(img, scale: float) -> list[Word]:
@@ -268,6 +311,8 @@ def fix_ocr_token(tok: str) -> str:
     tok = re.sub(r"^[“”\"'~=—–_](?=(?:R\$)?\d[\d.]*,\d{2}\b)", "-", tok)
     # an asterisk read as a quote after an amount (Sicoob blocked deposits): 6.254,00" -> 6.254,00*
     tok = re.sub(r"(\d,\d{2})[\"”“]$", r"\1*", tok)
+    # the "*" of card descriptors read as an opening quote: UBER “TRIP -> UBER *TRIP
+    tok = re.sub(r"^[“\"](?=[A-Z]{2,}$)", "*", tok)
 
     core = tok.strip("R$()+-*")
     if len(core) >= 3 and re.fullmatch(r"[\dOolI|SB.,/]+", core) and re.search(r"\d", core) \

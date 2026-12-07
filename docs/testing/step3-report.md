@@ -23,9 +23,9 @@ Run on 2026-12-07 with `pytest` (107 tests) and `python scripts/ocr_report.py`. 
 | Caixa | PASS | PASS | 5/5 | 5/5 | statement ✅ / bill ❓ |
 | Nubank | PASS | PASS | 5/5 | 5/5 | bill ✅ / statement ⚠️ |
 | Bradesco | PASS | PASS | 5/5 | 5/5 | both ✅ |
-| Itaú | PASS | PASS | 5/5 | 4/5 (misses flagged) | both ✅ |
+| Itaú | PASS | PASS | 5/5 | 5/5 | both ✅ |
 | Banco do Brasil | PASS | PASS | 5/5 | 5/5 | both ✅ |
-| Santander | PASS | PASS | 5/5 | 2/5 (misses flagged) | both ✅ |
+| Santander | PASS | PASS | 5/5 | 5/5 | both ✅ |
 | Mercado Pago | PASS | PASS | 5/5 | 5/5 | both ✅ |
 | PicPay | PASS | PASS | 5/5 | 5/5 | bill ✅ / statement ❓ |
 | Inter | PASS | PASS | 5/5 | 5/5 | ⚠️ / ❓ |
@@ -34,7 +34,13 @@ Run on 2026-12-07 with `pytest` (107 tests) and `python scripts/ocr_report.py`. 
 | BTG | PASS | PASS | 5/5 | 5/5 | statement ✅ / bill ❓ |
 | Sicoob | PASS | PASS | 5/5 | 5/5 | both ✅ |
 
-OCR profiles: 300 DPI clean, 150 DPI, 1.5° skew, noise + blur + JPEG q35, and all three combined (150 DPI, −1.2°, noise, JPEG q45). Total 126/130 exact. The 4 misses (Itaú bill once, Santander bill three times) are OCR misreads of a date or purchase number; each one is **flagged** in the review summary (bill total mismatch, undated-row warning or out-of-order date), none is silent. `pytest` enforces "exact or flagged" for every layout on the combined profile.
+OCR profiles: 300 DPI clean, 150 DPI, 1.5° skew, noise + blur + JPEG q35, and all three combined (150 DPI, −1.2°, noise, JPEG q45). Total **130/130 exact**. `pytest` also enforces "exact or flagged" for every layout on the combined profile.
+
+### Santander and Itaú bill misses (fixed)
+
+The first run had 126/130: Itaú bill missed once and Santander bill three times, always the same row, an installment bought in October ("2 15/10 LOJA PARCELADA 03/10 150,00"). The page image was clean; Tesseract itself read the short date "15/10" as "150", "1510" or "15h10" when it sits right after the row number. Upscaling more (2480 and 3000 px) did not help, so it was not a resolution problem.
+
+Fix (`extract._reread_dates`): on an OCR line that has an amount but no date in its first two tokens, the first numeric-looking tokens are cropped and read again with Tesseract in single-line mode, restricted to digits and "/". The new text is kept only if it is a date. Two smaller fixes came from the UI test: an opening quote read for the "*" of card descriptors ("UBER “TRIP" → "UBER *TRIP"), and undated bill fees posted on the due date are no longer flagged as out of order.
 
 Full OCR table: run `python scripts/ocr_report.py`.
 
