@@ -9,3 +9,5 @@ dist/
 *.pdf
 *.ofx
 !tests/fixtures/**
+_site/
+node_modules/

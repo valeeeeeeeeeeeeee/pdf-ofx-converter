@@ -6,6 +6,12 @@ Converts Brazilian bank statements (*extratos*) and credit-card bills (*faturas*
 
 Supported banks (13): Caixa, Nubank, Bradesco, Itaú, Banco do Brasil, Santander, Mercado Pago, PicPay, Inter, PagBank, C6, BTG and Sicoob. Anything else goes through a generic parser with every row flagged for review. Layout research and confidence per bank: [docs/research/formats.md](docs/research/formats.md).
 
+## Browser version (no install)
+
+**https://valeeeeeeeeeeeeee.github.io/pdf-ofx-converter/** runs the same converter entirely in the browser: Pyodide runs the `pdf_ofx` package, pdf.js renders scanned pages and tesseract.js reads them (Portuguese `tessdata_fast` model, the one the CLI was validated with; dates are re-read with the `best` model). The page's Content-Security-Policy only allows connections to its own origin, so statements cannot leave the browser, and every library is served from the site itself.
+
+`scripts/build_site.py` builds it into `_site/` (pinned versions, hashes checked); `.github/workflows/site.yml` tests it in Chromium (`scripts/site_e2e.py`: the 26 text samples must match the CLI exactly, plus a scanned PDF, a photo and an encrypted PDF) and publishes it on GitHub Pages from `main`. The browser glue is `site/app.js`; the Python side is `pdf_ofx/webapp.py`.
+
 ## Install
 
 ```sh

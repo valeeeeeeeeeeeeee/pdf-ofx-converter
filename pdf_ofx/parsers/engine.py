@@ -318,7 +318,7 @@ def run_spec(lines: list[Line], spec: Spec, ctx: Context) -> EngineResult:
             loose = []
             continue
         bare = fold(re.sub(r"[\d.,/:()+\-*R$]|\b[CD]\b", " ", text[body_start:]))
-        if amounts and (any(k in f for k in spec.closing) or (bare == "SALDO" and not card)):
+        if amounts and (any(k in f for k in spec.closing) or (bare.replace(" ", "") == "SALDO" and not card)):
             res.closing = first_signed()
             loose = []
             continue
