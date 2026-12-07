@@ -74,10 +74,11 @@ class Transaction:
     doc_id: str | None = None  # bank document / operation id, if printed
     flags: list[str] = field(default_factory=list)
     trntype: str | None = None
+    reviewed: bool = False  # marked "conferido" in the UI: the user vouches for this row
 
     @property
     def needs_review(self) -> bool:
-        return bool(self.flags)
+        return bool(self.flags) and not self.reviewed
 
     @property
     def memo(self) -> str:

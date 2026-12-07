@@ -33,6 +33,8 @@ def flag_out_of_order(st: Statement) -> int:
     n = 0
     for i in range(1, len(ts) - 1):
         p, t, nx = ts[i - 1], ts[i], ts[i + 1]
+        if t.reviewed:
+            continue
         if re.search(r"\b\d{1,2}\s*/\s*\d{1,2}\b|PARC", t.memo.upper()):
             continue
         if st.kind == "card" and st.due_date and t.date == st.due_date:
@@ -92,10 +94,12 @@ def _check_checking(st: Statement, net: Decimal, checkpoints) -> CheckResult:
             res.detail = f"{res.checkpoints_ok} saldo(s) diário(s) conferem"
 
     # running balance printed on each row
-    bad_rows = good_rows = 0
+    bad_rows = good_rows = vouched = 0
     prev = st.opening_balance
     for t in st.transactions:
-        if t.balance is not None and prev is not None and prev + t.amount != t.balance:
+        if t.balance is not None and prev is not None and prev + t.amount != t.balance and t.reviewed:
+            vouched += 1  # the user checked this row: accept it and carry on from its printed balance
+        elif t.balance is not None and prev is not None and prev + t.amount != t.balance:
             bad_rows += 1
             if "saldo da linha não confere" not in t.flags:
                 t.flags.append("saldo da linha não confere")
@@ -108,6 +112,8 @@ def _check_checking(st: Statement, net: Decimal, checkpoints) -> CheckResult:
     elif good_rows and res.status == "unverified":
         res.status = "ok"
         res.detail = f"saldo corrente confere em {good_rows} linha(s) (saldo final não impresso)"
+    if vouched:
+        res.detail += f"; {vouched} linha(s) com saldo divergente marcada(s) como conferida(s)"
     return res
 
 

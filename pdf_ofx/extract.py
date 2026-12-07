@@ -1,8 +1,12 @@
 """Get positioned words out of PDFs (text layer or OCR) and images."""
 from __future__ import annotations
 
+import io
 import logging
+import os
 import re
+import shutil
+import tempfile
 from pathlib import Path
 
 from .models import Document, Line, Page, Word
@@ -30,8 +34,9 @@ def load_document(path: str | Path, password: str | None = None, ocr: str = "aut
     if path.suffix.lower() in IMAGE_SUFFIXES:
         from PIL import Image
 
-        img = Image.open(path)
-        img.load()
+        with Image.open(path) as opened:  # close the file now: Windows can't delete open files
+            img = opened.copy()
+            img.info = dict(opened.info)
         dpi = (img.info.get("dpi") or (200, 200))[0] or 200
         sc = float(dpi) / 72
         words = ocr_image(img, scale=sc, engine=ocr_engine)
@@ -70,7 +75,8 @@ def _load_with_pdfplumber(path: Path, password, ocr, ocr_engine) -> Document:
     import pdfplumber
 
     try:
-        pdf = pdfplumber.open(str(path), password=password or "")
+        # from memory: no file handle left behind if parsing fails halfway (Windows file locks)
+        pdf = pdfplumber.open(io.BytesIO(path.read_bytes()), password=password or "")
     except Exception as exc:
         if _is_password_error(exc):
             raise PasswordRequired(str(path)) from exc
@@ -96,18 +102,22 @@ def _load_with_pdfplumber(path: Path, password, ocr, ocr_engine) -> Document:
 def _load_with_pdfium(path: Path, password, ocr, ocr_engine) -> Document:
     import pypdfium2 as pdfium
 
-    pdf = pdfium.PdfDocument(str(path), password=password)
+    # read the bytes ourselves so pdfium never holds a handle on the file (Windows can't delete it then)
+    pdf = pdfium.PdfDocument(path.read_bytes(), password=password)
     pages: list[Page] = []
-    for i in range(len(pdf)):
-        page = pdf[i]
-        w, h = page.get_size()
-        tp = page.get_textpage()
-        words = _pdfium_words(tp, h)
-        if ocr == "force" or (ocr == "auto" and sum(len(x.text) for x in words) < MIN_CHARS_FOR_TEXT_PAGE):
-            words = ocr_image(page.render(scale=OCR_DPI / 72).to_pil(), OCR_DPI / 72, ocr_engine)
-            pages.append(Page(i, w, h, words, "ocr"))
-        else:
-            pages.append(Page(i, w, h, words, "text"))
+    try:
+        for i in range(len(pdf)):
+            page = pdf[i]
+            w, h = page.get_size()
+            tp = page.get_textpage()
+            words = _pdfium_words(tp, h)
+            if ocr == "force" or (ocr == "auto" and sum(len(x.text) for x in words) < MIN_CHARS_FOR_TEXT_PAGE):
+                words = ocr_image(page.render(scale=OCR_DPI / 72).to_pil(), OCR_DPI / 72, ocr_engine)
+                pages.append(Page(i, w, h, words, "ocr"))
+            else:
+                pages.append(Page(i, w, h, words, "text"))
+    finally:
+        pdf.close()
     return Document(str(path), pages)
 
 
@@ -138,9 +148,12 @@ def _pdfium_words(tp, page_height: float) -> list[Word]:
 def _ocr_pdf_page(path: Path, index: int, password, engine) -> list[Word]:
     import pypdfium2 as pdfium
 
-    pdf = pdfium.PdfDocument(str(path), password=password)
+    pdf = pdfium.PdfDocument(path.read_bytes(), password=password)
     scale = OCR_DPI / 72
-    img = pdf[index].render(scale=scale).to_pil()
+    try:
+        img = pdf[index].render(scale=scale).to_pil()
+    finally:
+        pdf.close()  # before OCR: an OCR error must not leave the PDF open
     return ocr_image(img, scale, engine)
 
 
@@ -200,12 +213,84 @@ def ocr_image(img, scale: float, engine: str = "tesseract") -> list[Word]:
     return _ocr_tesseract(img, scale)
 
 
+def _windows_tesseract_dirs() -> list[Path]:
+    dirs = []
+    for var in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"):
+        base = os.environ.get(var)
+        if base:
+            dirs += [Path(base) / "Tesseract-OCR", Path(base) / "Programs" / "Tesseract-OCR"]
+    return dirs
+
+
+def _configure_tesseract(pytesseract) -> None:
+    """On Windows the installer doesn't put Tesseract on PATH, and installing extra languages in
+    Program Files needs admin: look in the usual places so the app works however it is started."""
+    if os.name != "nt":
+        return
+    if pytesseract.pytesseract.tesseract_cmd == "tesseract" and not shutil.which("tesseract"):
+        for d in _windows_tesseract_dirs():
+            if (d / "tesseract.exe").is_file():
+                pytesseract.pytesseract.tesseract_cmd = str(d / "tesseract.exe")
+                break
+    # Tesseract handles paths in the ANSI code page: data or temp files under a user folder like
+    # C:\Users\Álvaro can fail to open. Always hand it an ASCII folder that has 'por'.
+    tessdata = windows_tessdata_dir(pytesseract.pytesseract.tesseract_cmd)
+    if tessdata:
+        os.environ["TESSDATA_PREFIX"] = tessdata
+    tmp = tempfile.gettempdir()
+    if not tmp.isascii():
+        tmp = short_path(tmp)
+        if not tmp.isascii():
+            tmp = os.path.join(os.environ.get("ProgramData", r"C:\ProgramData"), "pdf-ofx", "tmp")
+            os.makedirs(tmp, exist_ok=True)
+        tempfile.tempdir = tmp  # pytesseract writes its input image and output here
+
+
+WINDOWS_TESSDATA = os.path.join(os.environ.get("ProgramData", r"C:\ProgramData"), "pdf-ofx", "tessdata")
+
+
+def windows_tessdata_dir(tesseract_cmd: str = "tesseract") -> str | None:
+    """First tessdata folder with Portuguese data whose path is ASCII (or has an ASCII 8.3 name).
+
+    Looks at TESSDATA_PREFIX, %ProgramData%\\pdf-ofx\\tessdata (no admin needed, no accents),
+    the folder next to tesseract.exe, then the usual install folders."""
+    exe = shutil.which(tesseract_cmd)
+    cands = [os.environ.get("TESSDATA_PREFIX"), WINDOWS_TESSDATA, str(Path(exe).parent / "tessdata") if exe else None]
+    cands += [str(d / "tessdata") for d in _windows_tesseract_dirs()]
+    for c in cands:
+        if not c or not os.path.isfile(os.path.join(c, "por.traineddata")):
+            continue
+        p = c if c.isascii() else short_path(c)
+        if p.isascii():
+            return p
+    return None
+
+
+def short_path(path: str) -> str:
+    """Windows 8.3 short form of an existing path (ASCII even for accented folder names);
+    the path unchanged elsewhere or when short names are disabled."""
+    if os.name != "nt":
+        return path
+    import ctypes
+
+    buf = ctypes.create_unicode_buffer(1024)
+    n = ctypes.windll.kernel32.GetShortPathNameW(str(path), buf, len(buf))
+    return buf.value if 0 < n < len(buf) else path
+
+
 def _ocr_tesseract(img, scale: float) -> list[Word]:
     try:
         import pytesseract
     except ImportError as exc:  # pragma: no cover
         raise RuntimeError("OCR needs pytesseract and the Tesseract binary with 'por' data "
                            "(pip install pytesseract; apt/brew install tesseract tesseract-lang)") from exc
+    _configure_tesseract(pytesseract)
+    try:
+        pytesseract.get_tesseract_version()
+    except Exception as exc:
+        raise RuntimeError("Tesseract (OCR) não encontrado. Ele é necessário para PDFs escaneados e fotos: "
+                           "instale-o (no Windows: winget install UB-Mannheim.TesseractOCR) "
+                           "com o idioma português") from exc
     langs = "por"
     try:
         if "por" not in pytesseract.get_languages(config=""):
@@ -213,8 +298,13 @@ def _ocr_tesseract(img, scale: float) -> list[Word]:
             langs = "eng"
     except Exception:  # pragma: no cover
         pass
-    data = pytesseract.image_to_data(img, lang=langs, config="--psm 6 -c preserve_interword_spaces=1",
-                                     output_type=pytesseract.Output.DICT)
+    try:
+        data = pytesseract.image_to_data(img, lang=langs, config="--psm 6 -c preserve_interword_spaces=1",
+                                         output_type=pytesseract.Output.DICT)
+    except UnicodeDecodeError as exc:  # Tesseract's own error message, in the ANSI code page
+        raise RuntimeError("o Tesseract não conseguiu abrir os dados do idioma "
+                           f"('{langs}') em {os.environ.get('TESSDATA_PREFIX') or 'tessdata'}: "
+                           "confira se o arquivo por.traineddata está nessa pasta") from exc
     _reread_dates(img, data, pytesseract)
     words = []
     for i, text in enumerate(data["text"]):
