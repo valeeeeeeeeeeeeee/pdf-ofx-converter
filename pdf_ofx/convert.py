@@ -77,6 +77,9 @@ def convert_document(doc: Document, opts: Options | None = None) -> Statement:
     lines = document_lines(doc, split_columns=spec.split_columns)
     res = run_spec(lines, spec, ctx)
     warnings = list(res.warnings)
+    if res.ignored:
+        warnings.append(f"{len(res.ignored)} linha(s) com valor mas sem data foram ignoradas (confira): "
+                        + " | ".join(res.ignored[:5]))
     generic = chosen is None
     if chosen and not res.transactions:
         fallback = GENERIC_CARD if kind == "card" else GENERIC_CHECKING

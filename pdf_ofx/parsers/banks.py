@@ -148,7 +148,7 @@ BANKS: list[Bank] = [
     Bank("sicoob", "756", "Sicoob",
          [r"SICOOB", r"SISTEMA DE COOPERATIVAS", r"SICOOBCARD"],
          checking=[Variant("sicoob-extrato", checking_spec(
-             date_kinds=["dmy", "dm"], trailing_balance=False, ignore_star=True,
+             date_kinds=["dmy", "dm"], trailing_balance=False, ignore_star=True, glued_cd=True,
              opening=["SALDO ANTERIOR", "SALDO BLOQUEADO ANTERIOR", "SALDO BLOQ.ANTERIOR"],
              closing=["SALDO EM CONTA"], checkpoints=["SALDO DO DIA", "SALDO DISPONIVEL"]),
              when=lambda f: not ("EXTRATO DE APLICA" in f and "EXTRATO CONTA CORRENTE" not in f))],

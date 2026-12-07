@@ -18,8 +18,32 @@ class CheckResult:
     checkpoints_bad: list[str] = field(default_factory=list)
 
 
+def flag_out_of_order(st: Statement) -> int:
+    """Flag isolated rows whose date breaks the statement's chronological order: the usual sign
+    of an OCR misread day ("10/12" read for "19/12"). Installment rows keep their old purchase date
+    and are left alone."""
+    import re
+
+    ts = st.transactions
+    if len(ts) < 3:
+        return 0
+    asc = sum(1 for a, b in zip(ts, ts[1:]) if b.date >= a.date)
+    if asc < 0.8 * (len(ts) - 1):
+        return 0  # not a chronological layout (e.g. reverse order)
+    n = 0
+    for i in range(1, len(ts) - 1):
+        p, t, nx = ts[i - 1], ts[i], ts[i + 1]
+        if re.search(r"\b\d{1,2}\s*/\s*\d{1,2}\b|PARC", t.memo.upper()):
+            continue
+        if (t.date < p.date and nx.date >= p.date) or (t.date > nx.date and nx.date >= p.date):
+            t.flags.append("data fora de ordem (confira)")
+            n += 1
+    return n
+
+
 def validate(st: Statement, checkpoints: list[tuple[date | None, Decimal]] | None = None) -> CheckResult:
     net = sum((t.amount for t in st.transactions), ZERO)
+    flag_out_of_order(st)
     if st.kind == "checking":
         res = _check_checking(st, net, checkpoints or [])
     else:
@@ -98,5 +122,5 @@ def _check_card(st: Statement, net: Decimal) -> CheckResult:
     if st.bill_total in (charges - credits, charges, charges - (credits - payments)):
         return CheckResult("ok", f"lançamentos conferem com o total da fatura {st.bill_total}")
     # previous balance and its payment usually cancel out but are not always listed
-    return CheckResult("unverified", f"total da fatura {st.bill_total}; compras {charges}, créditos {credits} "
+    return CheckResult("mismatch", f"total da fatura {st.bill_total}; compras {charges}, créditos {credits} "
                                      f"(diferença pode ser saldo anterior/pagamento)")

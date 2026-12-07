@@ -30,6 +30,8 @@ CARD_CREDIT_WORDS = ("PAGAMENTO EFETUADO", "PAGAMENTO RECEBIDO", "PAGAMENTO DE F
                      "PAGAMENTO EM", "ESTORNO", "CREDITO", "CASHBACK", "DEVOLUCAO", "REEMBOLSO")
 PAYMENT_WORDS = ("PAGAMENTO EFETUADO", "PAGAMENTO RECEBIDO", "PAGAMENTO DE FATURA", "PAGAMENTO DA FATURA",
                  "PAGAMENTO FATURA", "PAGAMENTO EM", "PGTO", "PAG FATURA", "PAGTO DEBITO", "PAGAMENTO")
+IGNORABLE_UNDATED = ("CONVERS", "COTACAO", "DOLAR", "USD", "US$", "SALDO", "TOTAL", "LIMITE", "MINIMO",
+                     "FATURA", "PAGAR", "JUROS DO ROTATIVO", "CET", "TAXA", "ENCARGOS", "PARCELAMENTO")
 SWEEP_WORDS = ("APLIC AUT MAIS", "BB RENDE FACIL", "RENDE FACIL", "RDC AUTOMATICO", "APLICACAO AUTOMATICA",
                "RESGATE AUTOMATICO")
 
@@ -71,6 +73,7 @@ class Spec:
     stop_re: list[str] = field(default_factory=list)  # folded regexes: ignore the rest of this page/column
     undated_charges: list[str] = field(default_factory=list)  # card: folded regex for undated fees (IOF) on the due date
     keep_balance: bool = True  # False when the printed balance has no reliable sign
+    glued_cd: bool = False  # amounts carry a glued C/D ("1.234,56D"): OCR fixes for D->0 / C->(
     doc_id_re: str | None = None  # regex for an operation/document id inside the row (kept as doc_id)
     strip_desc: list[str] = field(default_factory=lambda: [r"•+\s*\d{4}", r"\bR\$\s*$", r"\s+-$"])
 
@@ -89,6 +92,7 @@ class EngineResult:
     closing: Decimal | None = None
     checkpoints: list[tuple[date | None, Decimal]] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+    ignored: list[str] = field(default_factory=list)  # rows with an amount that could not be dated
 
 
 def _word_at(line: Line, char_pos: int):
@@ -132,6 +136,23 @@ def _keyword_sign(text: str, card: bool) -> int | None:
     if d and not c:
         return -1
     return None
+
+
+def _repair_ocr_line(text: str, kinds: list[str]) -> str:
+    """Common OCR slips: the slash of a leading date dropped ("1510 LOJA" for "15/10 LOJA") and a
+    decimal comma read as a dot ("55.90" for "55,90"; Brazilian amounts never end in .dd)."""
+    text = re.sub(r"(?<=\s)([-+]?(?:R\$\s?)?\d{1,3}(?:\.\d{3})*)\.(\d{2})(?=[-CD*]?(?:\s|$))", r"\1,\2", text)
+    m = re.match(r"^(\d{2})(\d{2})(\d{4})?(?=\s+\S)", text)
+    if not m:
+        return text
+    d, mo, y = int(m.group(1)), int(m.group(2)), m.group(3)
+    if not (1 <= d <= 31 and 1 <= mo <= 12):
+        return text
+    if y and "dmy" in kinds and 2000 <= int(y) <= 2099:
+        return f"{m.group(1)}/{m.group(2)}/{y}" + text[m.end():]
+    if not y and "dm" in kinds:
+        return f"{m.group(1)}/{m.group(2)}" + text[m.end():]
+    return text
 
 
 def _clean_desc(desc: str, spec: Spec) -> str:
@@ -178,6 +199,11 @@ def run_spec(lines: list[Line], spec: Spec, ctx: Context) -> EngineResult:
         text = line.text.strip()
         if not text:
             continue
+        if line.ocr:
+            text = _repair_ocr_line(text, spec.date_kinds)
+            if spec.glued_cd:
+                text = re.sub(r"(,\d{2})[0O](?=\s|$)", r"\1D", text)
+                text = re.sub(r"(,\d{2})[c(\[]", r"\1C", text)
         f = fold(text)
         if line.block != last_page:
             # page headers/footers are not description continuations; in "before" layouts the
@@ -236,6 +262,11 @@ def run_spec(lines: list[Line], spec: Spec, ctx: Context) -> EngineResult:
             lm = lead_rx.match(text)
             if lm and match_date(text[lm.end():], spec.date_kinds):
                 offset = lm.end()
+            elif not match_date(text, spec.date_kinds):
+                # purchase number glued to the date ("104/12" = "1 04/12"), seen in OCR output
+                gm = re.match(r"^\s*\d{1,3}?(?=\d{2}/\d{2}(?![/\d]))", text)
+                if gm and gm.end() and match_date(text[gm.end():], spec.date_kinds):
+                    offset = gm.end()
         dm = match_date(text[offset:], spec.date_kinds)
         row_date = None
         body_start = 0
@@ -284,7 +315,8 @@ def run_spec(lines: list[Line], spec: Spec, ctx: Context) -> EngineResult:
                 res.opening = first_signed()
             loose = []
             continue
-        if amounts and any(k in f for k in spec.closing):
+        bare = fold(re.sub(r"[\d.,/:()+\-*R$]|\b[CD]\b", " ", text[body_start:]))
+        if amounts and (any(k in f for k in spec.closing) or (bare == "SALDO" and not card)):
             res.closing = first_signed()
             loose = []
             continue
@@ -322,6 +354,9 @@ def run_spec(lines: list[Line], spec: Spec, ctx: Context) -> EngineResult:
         if row_date:
             cur_date = row_date
         elif not spec.carry_date:
+            if has_letters(re.sub(r"(?:US|U|R)\$", "", body)) and not any(k in f for k in IGNORABLE_UNDATED) and \
+                    any(a.has_currency or a.sign is not None or len(amounts) == 1 for a in amounts):
+                res.ignored.append(text)
             loose = [] if spec.desc_mode == "before" else loose
             continue
         if cur_date is None:
@@ -457,6 +492,11 @@ def _resolve_by_balance(res: EngineResult, card: bool) -> None:
                 t.amount, t.sign_source = a, "balance"
             elif prev - a == t.balance:
                 t.amount, t.sign_source = -a, "balance"
+        elif prev is not None and prev + t.amount != t.balance and prev - t.amount == t.balance:
+            # the printed running balance contradicts the sign we read (typically an OCR'd minus)
+            t.amount = -t.amount
+            t.sign_source = "balance"
+            t.flags.append("sinal corrigido pelo saldo")
         elif t.sign_source == "unresolved" and prev is None:
             pass
         prev = t.balance

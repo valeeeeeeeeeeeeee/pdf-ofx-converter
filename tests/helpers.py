@@ -61,3 +61,37 @@ def image_only_pdf(png: Path, out: Path) -> Path:
 
     Image.open(png).convert("RGB").save(out, "PDF", resolution=200.0)
     return out
+
+
+def degrade(pdf: Path, out: Path, *, dpi: int = 200, skew: float = 0.0, noise: float = 0.0,
+            blur: float = 0.0, jpeg: int | None = None, seed: int = 7) -> Path:
+    """Simulate a scan: render every page at ``dpi``, rotate by ``skew`` degrees, add gaussian
+    noise and blur, JPEG-compress, and wrap the images in a PDF with no text layer."""
+    import io
+    import random
+
+    import pypdfium2 as pdfium
+    from PIL import Image, ImageFilter
+
+    rnd = random.Random(seed)
+    doc = pdfium.PdfDocument(str(pdf))
+    pages = []
+    for i in range(len(doc)):
+        img = doc[i].render(scale=dpi / 72).to_pil().convert("L")
+        if skew:
+            img = img.rotate(skew, resample=Image.BICUBIC, expand=True, fillcolor=255)
+        if noise:
+            px = img.load()
+            w, h = img.size
+            for _ in range(int(w * h * 0.04)):
+                x, y = rnd.randrange(w), rnd.randrange(h)
+                px[x, y] = max(0, min(255, int(px[x, y] + rnd.gauss(0, noise))))
+        if blur:
+            img = img.filter(ImageFilter.GaussianBlur(blur))
+        if jpeg:
+            buf = io.BytesIO()
+            img.save(buf, "JPEG", quality=jpeg)
+            img = Image.open(io.BytesIO(buf.getvalue())).convert("L")
+        pages.append(img.convert("RGB"))
+    pages[0].save(out, "PDF", resolution=float(dpi), save_all=True, append_images=pages[1:])
+    return out

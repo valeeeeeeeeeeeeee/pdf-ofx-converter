@@ -24,6 +24,7 @@ class Line:
     words: list[Word]
     page: int = 0
     block: int = 0  # page*2 + column when pages are read as two columns
+    ocr: bool = False
 
     @property
     def text(self) -> str:

@@ -30,8 +30,10 @@ def load_document(path: str | Path, password: str | None = None, ocr: str = "aut
 
         img = Image.open(path)
         img.load()
-        words = ocr_image(img, scale=1.0, engine=ocr_engine)
-        return Document(str(path), [Page(0, img.width, img.height, words, "ocr")])
+        dpi = (img.info.get("dpi") or (200, 200))[0] or 200
+        sc = float(dpi) / 72
+        words = ocr_image(img, scale=sc, engine=ocr_engine)
+        return Document(str(path), [Page(0, img.width / sc, img.height / sc, words, "ocr")])
 
     try:
         return _load_with_pdfplumber(path, password, ocr, ocr_engine)
@@ -147,12 +149,50 @@ def _preprocess(img):
 
     g = ImageOps.grayscale(img)
     g = ImageOps.autocontrast(g)
+    angle = estimate_skew(g)
+    if abs(angle) >= 0.1:
+        g = g.rotate(angle, resample=3, expand=True, fillcolor=255)
+    if g.width < 1800:  # low-resolution scans/photos: upscale so Tesseract sees ~300 DPI text
+        f = 1800 / g.width
+        g = g.resize((int(g.width * f), int(g.height * f)), resample=3)
     return g
+
+
+def estimate_skew(gray, max_angle: float = 5.0, step: float = 0.2) -> float:
+    """Angle (degrees) that makes text lines horizontal, by maximizing the variance of row sums.
+
+    Returns 0 when numpy is missing. Works on a downscaled copy, so it is fast.
+    """
+    try:
+        import numpy as np
+    except ImportError:  # pragma: no cover
+        return 0.0
+    small = gray.copy()
+    small.thumbnail((900, 900))
+    best, best_score = 0.0, -1.0
+    base_score = None
+    a = -max_angle
+    while a <= max_angle + 1e-9:
+        r = small.rotate(a, resample=2, expand=False, fillcolor=255)
+        arr = 255 - np.asarray(r, dtype=np.float32)
+        rows = arr.sum(axis=1)
+        score = float(np.var(np.diff(rows)))
+        if abs(a) < 1e-9:
+            base_score = score
+        if score > best_score:
+            best, best_score = a, score
+        a += step
+    # only rotate when it clearly helps (sparse pages give noisy scores)
+    if base_score is not None and best_score < base_score * 1.15:
+        return 0.0
+    return round(best, 2)
 
 
 def ocr_image(img, scale: float, engine: str = "tesseract") -> list[Word]:
     """OCR an image; coordinates are divided by ``scale`` to match PDF points."""
+    w0 = img.width
     img = _preprocess(img)
+    scale = scale * img.width / w0  # account for deskew padding/upscaling
     if engine == "rapidocr":
         return _ocr_rapid(img, scale)
     return _ocr_tesseract(img, scale)
@@ -176,7 +216,7 @@ def _ocr_tesseract(img, scale: float) -> list[Word]:
     words = []
     for i, text in enumerate(data["text"]):
         text = (text or "").strip()
-        if not text:
+        if not text or text in ("|", "||", "¦", "!", "_", "—"):
             continue
         try:
             if float(data["conf"][i]) < 0:
@@ -224,6 +264,11 @@ def fix_ocr_token(tok: str) -> str:
     """Fix letter/digit confusions only inside tokens that look numeric (amounts, dates)."""
     import re
 
+    # a minus sign read as a quote/tilde glued to an amount: “187,43 -> -187,43
+    tok = re.sub(r"^[“”\"'~=—–_](?=(?:R\$)?\d[\d.]*,\d{2}\b)", "-", tok)
+    # an asterisk read as a quote after an amount (Sicoob blocked deposits): 6.254,00" -> 6.254,00*
+    tok = re.sub(r"(\d,\d{2})[\"”“]$", r"\1*", tok)
+
     core = tok.strip("R$()+-*")
     if len(core) >= 3 and re.fullmatch(r"[\dOolI|SB.,/]+", core) and re.search(r"\d", core) \
             and re.search(r"[.,/]", core):
@@ -233,10 +278,13 @@ def fix_ocr_token(tok: str) -> str:
 
 # ---------------------------------------------------------------- lines
 
-def group_lines(words: list[Word], page: int = 0, tol: float = 3.0) -> list[Line]:
+def group_lines(words: list[Word], page: int = 0, tol: float | None = None) -> list[Line]:
     """Cluster words into visual lines by vertical position, then sort left to right."""
     if not words:
         return []
+    if tol is None:
+        hs = sorted(w.bottom - w.top for w in words)
+        tol = max(3.0, 0.45 * hs[len(hs) // 2])
     ws = sorted(words, key=lambda w: (round(w.top, 1), w.x0))
     lines: list[list[Word]] = []
     cur_mid = None
@@ -263,9 +311,11 @@ def document_lines(doc: Document, split_columns: bool = False) -> list[Line]:
             for col, ws in enumerate((left, right)):
                 for ln in group_lines(ws, p.number):
                     ln.block = p.number * 2 + col
+                    ln.ocr = p.source == "ocr"
                     out.append(ln)
         else:
             for ln in group_lines(p.words, p.number):
                 ln.block = p.number * 2
+                ln.ocr = p.source == "ocr"
                 out.append(ln)
     return out

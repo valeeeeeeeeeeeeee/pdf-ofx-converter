@@ -41,6 +41,7 @@ def test_sample(bank, kind, outdir):
     for (_, _, key), t in zip(exp, st.transactions):
         assert key.lower() in t.memo.lower(), (key, t.memo)
     assert st.check.status != "mismatch", st.check.detail
+    assert not any("sem data" in w for w in st.warnings), st.warnings
     if kind == "card":
         assert st.check.status == "ok", st.check.detail
 
@@ -60,3 +61,26 @@ def test_sample(bank, kind, outdir):
 
     # re-run: identical bytes (stable FITIDs, deterministic writer)
     assert to_ofx(convert(pdf), now=NOW) == data
+
+
+needs_tesseract = pytest.mark.skipif(__import__("shutil").which("tesseract") is None, reason="tesseract not installed")
+
+
+@needs_tesseract
+@pytest.mark.parametrize("bank,kind", CASES)
+def test_degraded_scan(bank, kind, outdir):
+    """150 DPI + skew + noise + JPEG through OCR: rows must match exactly, or the problem must be
+    visible in the review summary (never silently wrong)."""
+    from .helpers import degrade
+    from .synth import card_scenario, checking_scenario
+
+    sc = checking_scenario(n=18) if kind == "checking" else card_scenario(n=10)
+    pdf, exp, _ = build(bank, kind, outdir, scenario=sc)
+    scan = degrade(pdf, outdir / f"{bank}-{kind}-scan.pdf", dpi=150, skew=-1.2, noise=30, blur=0.4, jpeg=45)
+    st = convert(scan)
+    assert st.used_ocr
+    got = [(t.date, t.amount) for t in st.transactions]
+    want = [(d, a) for d, a, _ in exp]
+    if got != want:
+        visible = st.check.status == "mismatch" or st.flagged or any("sem data" in w for w in st.warnings)
+        assert visible, f"silent OCR error: {set(got) ^ set(want)}"

@@ -132,12 +132,12 @@ def card_scenario(n: int = 40, due: date = date(2026, 1, 10)) -> Card:
         d = first + timedelta(days=2 + i * 28 // n)
         name, amt, cat = BUYS[i % len(BUYS)]
         txs.append(KTx(d, name, -amt, category=cat))
-        if i == 10:
+        if i == n // 4:
             txs.append(KTx(d, "ESTORNO NETFLIX.COM", D("55.90"), kind="refund"))
-        if i == 20:
+        if i == n // 2:
             txs.append(KTx(d, "AMAZON US", D("-110.00"), usd=D("20.00"), category="SERVICOS"))
             txs.append(KTx(d, "IOF COMPRA INTERNACIONAL", D("-3.85"), kind="iof"))
-        if i == 30:
+        if i == 3 * n // 4:
             txs.append(KTx(d, "ELETRO SHOP", D("-1234.50"), inst=(1, 12)))
     return Card(due, close, txs)
 
