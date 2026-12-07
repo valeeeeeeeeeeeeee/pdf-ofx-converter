@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pdf-ofx"
-version = "0.1.1"
+version = "0.1.2"
 description = "Convert Brazilian bank statements and credit-card bills (PDF, scanned PDF, images) to OFX"
 requires-python = ">=3.10"
 dependencies = [

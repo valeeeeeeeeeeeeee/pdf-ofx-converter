@@ -12,8 +12,10 @@
   const IMAGE_EXT = /\.(png|jpe?g|webp|bmp)$/i;
 
   const statusEl = document.getElementById("engine-status");
+  let updateNotice = "";  // set when a newer version of the site is live; stays until reload
   function status(msg, busy = true) {
     if (!statusEl) return;
+    if (!msg && updateNotice) { msg = updateNotice; busy = false; }
     statusEl.replaceChildren();
     if (msg) {
       if (busy) { const s = document.createElement("span"); s.className = "spinner"; statusEl.append(s, " "); }
@@ -350,8 +352,35 @@
     return last;
   }
 
+  // GitHub Pages lets browsers keep pages for a few minutes, so a page opened (or cached) before a
+  // deploy would keep running the old converter. Ask the server which build is live, bypassing the
+  // cache, and reload once if it is newer than this page. Later checks (the page may stay open
+  // for hours) only show a notice, so a review in progress is never thrown away.
+  async function checkForUpdate(atStart) {
+    if (!CFG.build) return;
+    let live;
+    try {
+      const r = await fetch("version.json", {cache: "no-store"});
+      if (!r.ok) return;
+      live = (await r.json()).build;
+    } catch (e) {
+      return;  // offline: keep working with what we have
+    }
+    if (!live || live === CFG.build) return;
+    const key = "pdf-ofx-reloaded-for";
+    if (atStart && sessionStorage.getItem(key) !== live) {
+      sessionStorage.setItem(key, live);
+      location.reload();
+    } else {
+      updateNotice = "Há uma versão nova do conversor: recarregue a página (Ctrl+F5) antes de converter.";
+      status(updateNotice, false);
+    }
+  }
+
   window.localApi = localApi;
   window.pdfOfxPython = python;  // for debugging from the browser console
+  checkForUpdate(true);
   // start loading Python right away so the first file is quicker
   python().catch(e => status("Não foi possível carregar o conversor: " + e.message, false));
+  setInterval(() => checkForUpdate(false), 10 * 60 * 1000);
 })();
