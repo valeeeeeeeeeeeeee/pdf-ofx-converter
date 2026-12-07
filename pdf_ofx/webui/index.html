@@ -189,6 +189,8 @@ function ofxOptions() {
 }
 
 async function api(path, body, raw) {
+  // the browser-only build (site/app.js) answers these calls in the page itself
+  if (window.localApi) return window.localApi(path, body, raw);
   const r = await fetch(path, {
     method: "POST",
     headers: raw ? raw.headers : {"Content-Type": "application/json", "X-Token": TOKEN},

@@ -4,9 +4,18 @@ Converte extratos bancários e faturas de cartão em PDF (com texto ou escaneado
 
 Tudo roda **no seu computador**. Nenhum arquivo é enviado para a internet.
 
+## Usar direto no navegador (sem instalar nada)
+
+Abra **https://valeeeeeeeeeeeeee.github.io/pdf-ofx-converter/** no Chrome, Edge ou Firefox e arraste os arquivos. A tela é a mesma descrita em "Uso pela tela" abaixo.
+
+- A conversão roda **dentro do navegador**. A página não tem permissão para enviar dados a nenhum servidor: os extratos não saem do seu computador.
+- Na primeira vez a página baixa o programa (cerca de 30 MB) e pode levar até um minuto para ficar pronta. Depois o navegador guarda tudo e abre rápido.
+- PDFs escaneados e fotos levam alguns segundos por página.
+- Fotos em TIFF não abrem no navegador: salve como JPG ou PNG.
+
 Bancos com layout próprio (13): Caixa, Nubank, Bradesco, Itaú, Banco do Brasil, Santander, Mercado Pago, PicPay, Inter, PagBank, C6, BTG e Sicoob. Outros bancos passam por um leitor genérico, com todos os lançamentos marcados para revisão.
 
-## Instalação
+## Instalação (para usar sem internet ou pelo terminal)
 
 Precisa de Python 3.10 ou mais novo.
 
@@ -76,4 +85,12 @@ pdf-ofx --help                              # todas as opções
 ```sh
 pip install -e '.[dev]'
 pytest
+```
+
+Versão do navegador (precisa de Node e `npm install playwright`):
+
+```sh
+python scripts/build_site.py --out _site
+python scripts/site_e2e.py _site                     # 26 PDFs de teste, um escaneado, uma foto e um com senha
+python scripts/site_e2e.py _site --ocr-all dificil   # também uma cópia escaneada de cada um (lento)
 ```

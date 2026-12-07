@@ -306,11 +306,21 @@ def _ocr_tesseract(img, scale: float) -> list[Word]:
                            f"('{langs}') em {os.environ.get('TESSDATA_PREFIX') or 'tessdata'}: "
                            "confira se o arquivo por.traineddata está nessa pasta") from exc
     _reread_dates(img, data, pytesseract)
+    return words_from_tesseract(data, scale)
+
+
+_OCR_NOISE = ("|", "||", "¦", "!", "_", "—")
+
+
+def words_from_tesseract(data: dict, scale: float) -> list[Word]:
+    """Words from a Tesseract ``image_to_data`` dict (pytesseract or the browser's tesseract.js)."""
     words = []
     for i, text in enumerate(data["text"]):
         text = (text or "").strip()
-        if not text or text in ("|", "||", "¦", "!", "_", "—"):
+        if not text or text in _OCR_NOISE:
             continue
+        if text == "€" and words and _AMOUNT_TOKEN.search(words[-1].text):
+            text = "C"  # the credit marker after a balance ("44.779,86 C") read as a euro sign
         try:
             if float(data["conf"][i]) < 0:
                 continue
@@ -327,37 +337,55 @@ _SUSPECT_DATE = re.compile(r"^(?=(?:\D*\d){2})[0-9OolISBhH.\-]{3,7}$")
 _READ_DATE = re.compile(r"^(?:\d{1,4}\s?)?\d{1,2}/\d{1,2}(?:/\d{2,4})?$")
 
 
-def _reread_dates(img, data, pytesseract) -> None:
+def reread_candidates(data: dict, img_w: int, img_h: int) -> list[list[tuple[int, tuple]]]:
     """Tesseract sometimes drops the slash of a short date next to another number ("2 15/10" read
-    as "2 150"). On a line that has an amount but no date, re-read the first numeric tokens alone
-    with a digits-and-slash whitelist, and keep the result only if it is a date. Edits ``data``."""
+    as "2 150"). On a line that has an amount but no date, the first numeric tokens are re-read alone
+    with a digits-and-slash whitelist. Returns, per suspect line, ``(token index, crop box)`` in order."""
     lines: dict[tuple, list[int]] = {}
     for i, text in enumerate(data["text"]):
         if (text or "").strip():
             lines.setdefault((data["block_num"][i], data["par_num"][i], data["line_num"][i]), []).append(i)
+    out = []
     for idx in lines.values():
         texts = [data["text"][i].strip() for i in idx]
         if not any(_AMOUNT_TOKEN.search(t) for t in texts) or any(_DATE_TOKEN.search(t) for t in texts[:2]):
             continue
+        cands = []
         for pos, i in enumerate(idx[:3]):
             if not _SUSPECT_DATE.match(texts[pos]) or _AMOUNT_TOKEN.search(texts[pos]):
                 continue
             h = data["height"][i]
             left = data["left"][idx[pos - 1]] + data["width"][idx[pos - 1]] + 2 if pos else data["left"][i] - h
             right = data["left"][idx[pos + 1]] - 2 if pos + 1 < len(idx) else data["left"][i] + data["width"][i] + h
-            box = (max(left, 0), max(data["top"][i] - h // 3, 0), min(right, img.width),
-                   min(data["top"][i] + h + h // 3, img.height))
+            box = (max(left, 0), max(data["top"][i] - h // 3, 0), min(right, img_w),
+                   min(data["top"][i] + h + h // 3, img_h))
             if box[2] - box[0] < 4:
                 continue
+            cands.append((i, box))
+        if cands:
+            out.append(cands)
+    return out
+
+
+def apply_reread(data: dict, i: int, got: str) -> bool:
+    """Keep a re-read token only if it is a date. Edits ``data``; returns True when used."""
+    got = re.sub(r"\s+", "", got or "")
+    if _READ_DATE.match(got):
+        log.debug("OCR date re-read: %r -> %r", data["text"][i], got)
+        data["text"][i] = got
+        return True
+    return False
+
+
+def _reread_dates(img, data, pytesseract) -> None:
+    for cands in reread_candidates(data, img.width, img.height):
+        for i, box in cands:
             try:
                 got = pytesseract.image_to_string(
                     img.crop(box), config="--psm 7 -c tessedit_char_whitelist=0123456789/").strip()
             except Exception:  # pragma: no cover
                 continue
-            got = re.sub(r"\s+", "", got)
-            if _READ_DATE.match(got):
-                log.debug("OCR date re-read: %r -> %r", texts[pos], got)
-                data["text"][i] = got
+            if apply_reread(data, i, got):
                 break
 
 
