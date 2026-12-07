@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from typing import Callable
 
 from .engine import Spec
+from .inter import parse_inter
 
 DMY = ["dmy"]
 CARD_SKIP = ["TOTAL", "VENCIMENTO", "LIMITE", "MINIMO", "SALDO ANTERIOR", "FATURA ANTERIOR"]
@@ -123,16 +124,8 @@ BANKS: list[Bank] = [
          card=[Variant("picpay-fatura", card_spec(amount_pick="last"))]),
     Bank("inter", "077", "Banco Inter",
          [r"BANCO INTER\b", r"INTER\.CO\b", r"BANCOINTER", r"INTER&CO"],
-         checking=[Variant("inter-extrato", checking_spec(
-             date_kinds=["d_month_y", "dmy"], default_sign=1, derive_balances=True,
-             checkpoints=["SALDO DO DIA"],
-             # day header "2 de Outubro de 2026 Saldo do dia: R$ 0,25"; OCR reads "Saldo do cia", "Saido"
-             checkpoint_re=[r"^\d{1,2} DE [A-Z]+ DE \d{4}\W+SA[LI1]?DO\b"],
-             # header block "Saldo total / disponivel / bloqueado" is the balance on the request date
-             opening=[], closing=[],
-             skip=["SALDO TOTAL", "SALDO DISPONIVEL", "SALDO BLOQUEADO", "SAC:", "OUVIDORIA"],
-             skip_re=[r"^\s*(?:-?R[$S]\s*[\d.]+,\d{2}\s*){2,}$"],  # the values of that block
-             strip_desc=[r"[\"“”*]", r"\bCp\s*[:;.\-]*\s*\d[\d ]{5,9}\d\s*-\s*", r"\bR\$\s*$", r"\s+-$"]))],
+         # dedicated parser: rebuilds each day from its "Saldo do dia" (robust to OCR), see inter.py
+         checking=[Variant("inter-extrato", checking_spec(date_kinds=["d_month_y"], custom=parse_inter))],
          card=[Variant("inter-fatura", card_spec(date_kinds=["d_mon_y", "dmy", "dm"]))]),
     Bank("pagbank", "290", "PagBank",
          [r"PAGSEGURO INTERNET", r"PAGBANK"],

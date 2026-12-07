@@ -16,6 +16,7 @@ import re
 from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
+from typing import Callable
 
 from ..models import Line, Transaction
 from ..textutil import Amount, find_amounts, fold, has_letters, match_date, resolve_year
@@ -59,8 +60,7 @@ class Spec:
     closing: list[str] = field(default_factory=lambda: ["SALDO FINAL", "S A L D O"])
     checkpoints: list[str] = field(default_factory=lambda: ["SALDO DO DIA", "SALDO TOTAL DISPONIVEL DIA",
                                                              "SALDO EM C/C", "SALDO DISPONIVEL"])
-    checkpoint_re: list[str] = field(default_factory=list)  # folded regexes: also checkpoint lines (OCR-tolerant)
-    derive_balances: bool = False  # no opening/closing lines: take them from the first/last running balance
+    custom: Callable | None = None  # a dedicated parser: (lines, spec, ctx) -> EngineResult
     skip: list[str] = field(default_factory=list)  # folded substrings: line is not a transaction
     skip_re: list[str] = field(default_factory=list)  # regexes on the raw line text
     section_start: list[str] = field(default_factory=list)  # folded regexes
@@ -169,6 +169,8 @@ def _signed_line_amount(a: Amount) -> Decimal:
 
 
 def run_spec(lines: list[Line], spec: Spec, ctx: Context) -> EngineResult:
+    if spec.custom is not None:
+        return spec.custom(lines, spec, ctx)
     res = EngineResult([])
     card = spec.kind == "card"
     active = not spec.section_start
@@ -322,7 +324,7 @@ def run_spec(lines: list[Line], spec: Spec, ctx: Context) -> EngineResult:
             res.closing = first_signed()
             loose = []
             continue
-        if amounts and (any(k in f for k in spec.checkpoints) or any(re.search(r, f) for r in spec.checkpoint_re)):
+        if amounts and any(k in f for k in spec.checkpoints):
             res.checkpoints.append((row_date or cur_date, first_signed()))
             if row_date:
                 cur_date = row_date
@@ -459,8 +461,6 @@ def run_spec(lines: list[Line], spec: Spec, ctx: Context) -> EngineResult:
         flush_loose_to(last_txn)
 
     _resolve_by_balance(res, card)
-    if spec.derive_balances and not card:
-        _derive_balances(res)
     for t in res.transactions:
         if t.sign_source == "unresolved":
             ks = _keyword_sign(t.memo, False)
@@ -476,19 +476,6 @@ def run_spec(lines: list[Line], spec: Spec, ctx: Context) -> EngineResult:
     if unresolved_year:
         res.warnings.append(f"{unresolved_year} data(s) sem ano no PDF: ano atual assumido")
     return res
-
-
-def _derive_balances(res: EngineResult) -> None:
-    """Statements with no opening/closing lines (Inter): opening = first running balance minus its
-    amount; closing = the last day's balance (checkpoint), else the last running balance."""
-    txs = res.transactions
-    if res.opening is None and txs and txs[0].balance is not None:
-        res.opening = txs[0].balance - txs[0].amount
-    if res.closing is None:
-        if res.checkpoints and txs and res.checkpoints[-1][0] is not None and res.checkpoints[-1][0] >= txs[-1].date:
-            res.closing = res.checkpoints[-1][1]
-        elif txs and txs[-1].balance is not None:
-            res.closing = txs[-1].balance
 
 
 def _resolve_by_balance(res: EngineResult, card: bool) -> None:
