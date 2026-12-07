@@ -28,6 +28,8 @@ DEBIT_WORDS = ("PAGAMENTO", "PAGTO", "PAG ", "ENVIAD", "TARIFA", "DEBITO", "DEB 
                "PIX EMIT", "TED ENVIAD", "ANUIDADE", "MULTA", "ENCARGO")
 CARD_CREDIT_WORDS = ("PAGAMENTO EFETUADO", "PAGAMENTO RECEBIDO", "PAGAMENTO DE FATURA", "PAGAMENTO FATURA",
                      "PAGAMENTO EM", "ESTORNO", "CREDITO", "CASHBACK", "DEVOLUCAO", "REEMBOLSO")
+PAYMENT_WORDS = ("PAGAMENTO EFETUADO", "PAGAMENTO RECEBIDO", "PAGAMENTO DE FATURA", "PAGAMENTO DA FATURA",
+                 "PAGAMENTO FATURA", "PAGAMENTO EM", "PGTO", "PAG FATURA", "PAGTO DEBITO", "PAGAMENTO")
 SWEEP_WORDS = ("APLIC AUT MAIS", "BB RENDE FACIL", "RENDE FACIL", "RDC AUTOMATICO", "APLICACAO AUTOMATICA",
                "RESGATE AUTOMATICO")
 
@@ -65,6 +67,11 @@ class Spec:
     ignore_star: bool = False  # Sicoob blocked cheque deposits "6.254,00*"
     require_letters: bool = True
     split_columns: bool = False  # read each page as two text columns (card bills)
+    section_signs: list[tuple[str, int]] = field(default_factory=list)  # card: folded regex -> sign of rows below
+    stop_re: list[str] = field(default_factory=list)  # folded regexes: ignore the rest of this page/column
+    undated_charges: list[str] = field(default_factory=list)  # card: folded regex for undated fees (IOF) on the due date
+    keep_balance: bool = True  # False when the printed balance has no reliable sign
+    doc_id_re: str | None = None  # regex for an operation/document id inside the row (kept as doc_id)
     strip_desc: list[str] = field(default_factory=lambda: [r"•+\s*\d{4}", r"\bR\$\s*$", r"\s+-$"])
 
 
@@ -153,6 +160,13 @@ def run_spec(lines: list[Line], spec: Spec, ctx: Context) -> EngineResult:
     end_rx = [re.compile(r) for r in spec.section_end]
     skip_rx = [re.compile(r) for r in spec.skip_re]
     unresolved_year = 0
+    section_sign: int | None = None
+    stopped_block = None
+    carry_loose: list[str] = []
+    sec_rx = [(re.compile(r), sg) for r, sg in spec.section_signs]
+    stop_rx = [re.compile(r) for r in spec.stop_re]
+    undated_rx = [re.compile(r) for r in spec.undated_charges]
+    doc_rx = re.compile(spec.doc_id_re) if spec.doc_id_re else None
 
     def flush_loose_to(txn: Transaction | None):
         nonlocal loose
@@ -165,12 +179,36 @@ def run_spec(lines: list[Line], spec: Spec, ctx: Context) -> EngineResult:
         if not text:
             continue
         f = fold(text)
-        if line.page != last_page:
-            # page headers/footers are not description continuations
-            if spec.desc_mode in ("after", "both", "split"):
+        if line.block != last_page:
+            # page headers/footers are not description continuations; in "before" layouts the
+            # type line of a row can sit at the bottom of the previous page: keep it aside
+            if spec.desc_mode == "after":
                 flush_loose_to(last_txn)
+            else:
+                carry_loose = loose[-1:]
             loose = []
-            last_page = line.page
+            last_page = line.block
+        if stopped_block == line.block:
+            continue
+        if stop_rx and any(r.search(f) for r in stop_rx):
+            stopped_block = line.block
+            flush_loose_to(last_txn if spec.desc_mode == "after" else None)
+            continue
+        sec_hit = next((sg for r, sg in sec_rx if r.search(f)), "none")
+        if sec_hit != "none":
+            section_sign = sec_hit
+            active = True
+            loose = []
+            continue
+        if undated_rx and ctx.ref and any(r.search(f) for r in undated_rx):
+            am = find_amounts(text)
+            if am:
+                t = Transaction(date=ctx.ref, amount=-am[-1].value, description=text[:am[-1].start].strip(" :-"),
+                                sign_source="default")
+                if ctx.exclude_sweeps is not None:
+                    res.transactions.append(t)
+                    last_txn = t
+            continue
 
         if start_rx and any(r.search(f) for r in start_rx):
             active = True
@@ -309,7 +347,12 @@ def run_spec(lines: list[Line], spec: Spec, ctx: Context) -> EngineResult:
         desc = _clean_desc(text[body_start:amt.start], spec)
         tail = _clean_desc(text[amt.end:], spec) if spec.amount_pick == "first" and not spec.trailing_balance else ""
 
-        if spec.require_letters and not has_letters(desc) and not loose and not has_letters(tail):
+        if not loose and carry_loose and not has_letters(desc):
+            loose = carry_loose
+        carry_loose = []
+        no_desc = not has_letters(desc) and not loose and not has_letters(tail)
+        if spec.require_letters and no_desc and row_date is not None:
+            # dated rows made only of numbers are summary/investment tables, not entries
             continue
 
         # sign
@@ -322,12 +365,14 @@ def run_spec(lines: list[Line], spec: Spec, ctx: Context) -> EngineResult:
         if sign is None and amt.sign is not None:
             sign = amt.sign
         if card:
-            if sign is None:
+            if sign is None and section_sign is not None:
+                sign, source = section_sign, "section"
+            elif sign is None:
                 ks = _keyword_sign(desc + " " + " ".join(loose), True)
                 sign, source = (1, "keyword") if ks == 1 else (-1, "default")
-            else:
-                # on a bill a printed minus means a credit to the cardholder
-                sign = 1 if sign == -1 else -1
+            elif source == "marker":
+                # on a bill an explicit "-", "+" or "C" marks a credit to the cardholder
+                sign = 1 if (amt.marker in ("-", "+", "C", "(+)", "(-)") or sign == 1 and amt.marker != "D") else -1
         else:
             if sign is None and cols:
                 role = _column_role(_word_at(line, amt.start).xc, cols)
@@ -340,8 +385,14 @@ def run_spec(lines: list[Line], spec: Spec, ctx: Context) -> EngineResult:
             if sign is None:
                 source = "unresolved"
 
+        doc_id = None
+        if doc_rx:
+            dmatch = doc_rx.search(desc)
+            if dmatch:
+                doc_id = dmatch.group(0)
+                desc = _clean_desc(desc[:dmatch.start()] + " " + desc[dmatch.end():], spec)
         txn = Transaction(date=cur_date, amount=amt.value * (sign or 1), description=desc,
-                          balance=balance, sign_source=source)
+                          balance=balance if spec.keep_balance else None, sign_source=source, doc_id=doc_id)
         if spec.desc_mode == "split" and loose:
             # all loose lines but the last belong to the previous row; the last one is this
             # row's category/type line (Banco do Brasil app layout)
@@ -359,6 +410,8 @@ def run_spec(lines: list[Line], spec: Spec, ctx: Context) -> EngineResult:
             txn.memo_extra.append(tail)
         if not txn.description:
             txn.description = (txn.memo_extra.pop(0) if txn.memo_extra else "(sem descrição)")
+        if no_desc:
+            txn.flags.append("descrição não encontrada")
         if ctx.exclude_sweeps and any(k in fold(txn.description) for k in SWEEP_WORDS):
             last_txn = None
             continue

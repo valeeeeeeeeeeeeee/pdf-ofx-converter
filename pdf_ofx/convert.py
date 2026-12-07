@@ -41,7 +41,7 @@ def detect_kind(doc: Document) -> str:
     f = fold(first_page_text(doc) or doc.text)
     cardish = ("FATURA" in f or "CARTAO DE CREDITO" in f or "CARTÃO DE CRÉDITO" in f)
     billish = any(k in f for k in ("VENCIMENTO", "LIMITE", "PAGAMENTO MINIMO", "TOTAL DA FATURA",
-                                   "TOTAL DESTA FATURA", "TRANSACOES DE"))
+                                   "TOTAL DESTA FATURA", "TRANSACOES DE", "VENCE EM", "FATURA MENSAL"))
     if "EXTRATO DE CONTA" in f or "EXTRATO CONTA CORRENTE" in f:
         return "checking"
     return "card" if cardish and billish else "checking"

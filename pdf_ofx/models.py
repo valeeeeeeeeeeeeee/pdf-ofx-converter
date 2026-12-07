@@ -23,6 +23,7 @@ class Word:
 class Line:
     words: list[Word]
     page: int = 0
+    block: int = 0  # page*2 + column when pages are read as two columns
 
     @property
     def text(self) -> str:

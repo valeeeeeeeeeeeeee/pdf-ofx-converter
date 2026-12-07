@@ -90,7 +90,12 @@ def _check_card(st: Statement, net: Decimal) -> CheckResult:
     credits = sum((t.amount for t in st.transactions if t.amount > 0), ZERO)
     if st.bill_total is None:
         return CheckResult("unverified", f"total da fatura não encontrado (compras {charges}, créditos {credits})")
-    if charges - credits == st.bill_total or charges == st.bill_total:
+    from .parsers.engine import PAYMENT_WORDS
+    from .textutil import fold
+
+    payments = sum((t.amount for t in st.transactions if t.amount > 0
+                    and any(k in fold(t.memo) for k in PAYMENT_WORDS)), ZERO)
+    if st.bill_total in (charges - credits, charges, charges - (credits - payments)):
         return CheckResult("ok", f"lançamentos conferem com o total da fatura {st.bill_total}")
     # previous balance and its payment usually cancel out but are not always listed
     return CheckResult("unverified", f"total da fatura {st.bill_total}; compras {charges}, créditos {credits} "

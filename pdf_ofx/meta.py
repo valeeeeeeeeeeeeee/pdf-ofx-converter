@@ -79,7 +79,7 @@ def extract_meta(text: str) -> Meta:
             meta.month_ref = safe_date(int(m.group(2)), MONTHS[m.group(1)], 1)
 
     m = re.search(r"(TOTAL DESTA FATURA|TOTAL DA FATURA|VALOR TOTAL DA FATURA|TOTAL DA SUA FATURA|"
-                  r"TOTAL DE SUA FATURA|TOTAL A PAGAR|VALOR DA FATURA|VALOR TOTAL)", f)
+                  r"TOTAL DE SUA FATURA|TOTAL A PAGAR|VALOR DA FATURA|VALOR TOTAL|TOTAL DOS LANCAMENTOS ATUAIS|\bTOTAL R\$)", f)
     if m:
         tail = f[m.end():m.end() + 60]
         am = find_amounts(tail)

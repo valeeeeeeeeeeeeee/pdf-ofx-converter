@@ -260,8 +260,12 @@ def document_lines(doc: Document, split_columns: bool = False) -> list[Line]:
             mid = p.width / 2
             left = [w for w in p.words if w.xc < mid]
             right = [w for w in p.words if w.xc >= mid]
-            out += group_lines(left, p.number)
-            out += group_lines(right, p.number)
+            for col, ws in enumerate((left, right)):
+                for ln in group_lines(ws, p.number):
+                    ln.block = p.number * 2 + col
+                    out.append(ln)
         else:
-            out += group_lines(p.words, p.number)
+            for ln in group_lines(p.words, p.number):
+                ln.block = p.number * 2
+                out.append(ln)
     return out
