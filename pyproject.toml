@@ -1,0 +1,32 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pdf-ofx"
+version = "0.1.0"
+description = "Convert Brazilian bank statements and credit-card bills (PDF, scanned PDF, images) to OFX"
+requires-python = ">=3.10"
+dependencies = [
+  "pdfplumber>=0.11",
+  "pypdfium2>=4.30",
+  "pillow>=10",
+]
+
+[project.optional-dependencies]
+ocr = ["pytesseract>=0.3.10", "numpy>=1.24"]
+rapidocr = ["rapidocr>=3", "onnxruntime>=1.17"]
+dev = ["pytest>=8", "reportlab>=4", "ofxtools>=0.9", "pytesseract>=0.3.10"]
+
+[project.scripts]
+pdf-ofx = "pdf_ofx.cli:main"
+pdf-ofx-ui = "pdf_ofx.web:main"
+
+[tool.setuptools.packages.find]
+include = ["pdf_ofx*"]
+
+[tool.setuptools.package-data]
+pdf_ofx = ["webui/*.html"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

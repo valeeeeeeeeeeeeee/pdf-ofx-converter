@@ -1,0 +1,471 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PDF → OFX</title>
+<link rel="icon" href="data:,">
+<style>
+:root {
+  --bg: #f6f7f9; --panel: #fff; --ink: #1d2330; --muted: #667085; --line: #e3e6eb;
+  --accent: #2f5bea; --ok: #12805c; --ok-bg: #e7f6ef; --bad: #b42318; --bad-bg: #fdecea;
+  --warn: #9a5b00; --warn-bg: #fff4dc; --unk: #475467; --unk-bg: #eef0f3;
+}
+* { box-sizing: border-box; }
+body { margin: 0; font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--ink); background: var(--bg); }
+header { display: flex; align-items: baseline; gap: 12px; padding: 14px 20px; background: var(--panel); border-bottom: 1px solid var(--line); }
+header h1 { font-size: 18px; margin: 0; }
+header .sub { color: var(--muted); font-size: 13px; }
+main { display: grid; grid-template-columns: 300px 1fr; gap: 16px; padding: 16px 20px; align-items: start; }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px; }
+#drop { border: 2px dashed #b8c1d1; border-radius: 10px; padding: 22px 12px; text-align: center; color: var(--muted); cursor: pointer; background: #fbfcfd; }
+#drop.over { border-color: var(--accent); background: #eef2ff; color: var(--accent); }
+#drop strong { display: block; color: var(--ink); margin-bottom: 4px; }
+fieldset { border: 0; padding: 0; margin: 14px 0 0; }
+legend { font-weight: 600; margin-bottom: 6px; font-size: 13px; }
+label.opt { display: flex; gap: 6px; align-items: flex-start; margin: 4px 0; font-size: 13px; }
+select, input[type=text], input[type=password], input[type=date] { font: inherit; padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; background: #fff; color: inherit; }
+button { font: inherit; border: 1px solid var(--line); background: #fff; border-radius: 6px; padding: 6px 12px; cursor: pointer; color: inherit; }
+button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+button:disabled { opacity: .5; cursor: default; }
+#files { list-style: none; margin: 14px 0 0; padding: 0; }
+#files li { padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; margin-bottom: 6px; cursor: pointer; }
+#files li.sel { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+#files .name { font-weight: 600; word-break: break-all; }
+#files .meta { font-size: 12px; color: var(--muted); display: flex; gap: 6px; align-items: center; margin-top: 2px; }
+.chip { display: inline-block; font-size: 12px; padding: 1px 8px; border-radius: 99px; font-weight: 600; }
+.chip.ok { background: var(--ok-bg); color: var(--ok); }
+.chip.bad { background: var(--bad-bg); color: var(--bad); }
+.chip.warn { background: var(--warn-bg); color: var(--warn); }
+.chip.unk { background: var(--unk-bg); color: var(--unk); }
+#empty { color: var(--muted); text-align: center; padding: 60px 20px; }
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; margin-bottom: 12px; }
+.card { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
+.card .k { font-size: 12px; color: var(--muted); }
+.card .v { font-size: 15px; font-weight: 600; }
+.card input, .card select { width: 100%; margin-top: 4px; }
+.check { border-radius: 8px; padding: 10px 12px; margin-bottom: 12px; display: flex; gap: 10px; align-items: baseline; }
+.check.ok { background: var(--ok-bg); color: var(--ok); }
+.check.mismatch { background: var(--bad-bg); color: var(--bad); }
+.check.unverified { background: var(--unk-bg); color: var(--unk); }
+.check b { font-size: 15px; white-space: nowrap; }
+.warnings { margin: 0 0 12px; padding: 8px 12px 8px 28px; background: var(--warn-bg); color: var(--warn); border-radius: 8px; }
+.toolbar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: 10px 0; }
+.toolbar .grow { flex: 1; }
+table { width: 100%; border-collapse: collapse; }
+th { text-align: left; font-size: 12px; color: var(--muted); font-weight: 600; border-bottom: 1px solid var(--line); padding: 6px; position: sticky; top: 0; background: var(--panel); }
+td { border-bottom: 1px solid var(--line); padding: 4px 6px; vertical-align: top; }
+td input[type=text], td input[type=date] { width: 100%; }
+td.amt input { text-align: right; font-variant-numeric: tabular-nums; }
+td.num { text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); white-space: nowrap; padding-top: 8px; }
+tr.flag td { background: #fffaf0; }
+tr.off td { opacity: .45; }
+tr.off td:first-child { opacity: 1; }
+.flags { font-size: 12px; color: var(--warn); }
+.memo { font-size: 12px; color: var(--muted); margin-top: 2px; }
+.neg { color: var(--bad); }
+.pos { color: var(--ok); }
+.tablewrap { max-height: 62vh; overflow: auto; border: 1px solid var(--line); border-radius: 8px; }
+.pw { display: flex; gap: 6px; margin-top: 6px; }
+.pw input { flex: 1; min-width: 0; }
+.err { color: var(--bad); font-size: 12px; margin-top: 4px; }
+.spinner { width: 12px; height: 12px; border: 2px solid #c9d1e0; border-top-color: var(--accent); border-radius: 50%; animation: spin 1s linear infinite; display: inline-block; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.foot { display: flex; gap: 10px; justify-content: flex-end; align-items: center; margin-top: 12px; }
+.small { font-size: 12px; color: var(--muted); }
+@media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>PDF → OFX</h1>
+  <span class="sub">Extratos e faturas de cartão · tudo processado neste computador · v__VERSION__</span>
+</header>
+<main>
+  <section class="panel">
+    <div id="drop" tabindex="0" role="button" aria-label="Escolher arquivos">
+      <strong>Arraste PDFs ou fotos aqui</strong>
+      ou clique para escolher (vários de uma vez)
+    </div>
+    <input id="picker" type="file" multiple accept=".pdf,.png,.jpg,.jpeg,.tif,.tiff,.webp,.bmp" hidden>
+
+    <fieldset>
+      <legend>Leitura</legend>
+      <label class="opt">OCR
+        <select id="o-ocr">
+          <option value="auto">automático (só páginas escaneadas)</option>
+          <option value="force">sempre</option>
+          <option value="off">nunca</option>
+        </select>
+      </label>
+      <label class="opt"><input type="checkbox" id="o-sweeps"> Ignorar aplicações/resgates automáticos</label>
+    </fieldset>
+    <fieldset>
+      <legend>OFX</legend>
+      <label class="opt">Data na fatura
+        <select id="o-carddate">
+          <option value="purchase">data da compra</option>
+          <option value="due">data de vencimento</option>
+        </select>
+      </label>
+      <label class="opt"><input type="checkbox" id="o-invert"> Inverter sinal da fatura (compras positivas)</label>
+      <label class="opt"><input type="checkbox" id="o-ascii"> Remover acentos</label>
+      <label class="opt"><input type="checkbox" id="o-detailed"> Tipos detalhados (tarifa, transferência…)</label>
+    </fieldset>
+
+    <ul id="files"></ul>
+    <div class="foot" style="justify-content:flex-start">
+      <button id="zip" disabled>Baixar todos (.zip)</button>
+    </div>
+  </section>
+
+  <section class="panel" id="review">
+    <div id="empty">Nenhum arquivo ainda. Arraste um extrato ou fatura em PDF (também escaneado) ou uma foto.</div>
+  </section>
+</main>
+
+<script>
+"use strict";
+const TOKEN = "__TOKEN__";
+const BANKS = __BANKS__;
+const files = [];          // {key, name, state, data, edits, error, needPw}
+let current = null;
+let seq = 0;
+let queue = Promise.resolve();
+
+const $ = (s, el = document) => el.querySelector(s);
+const el = (tag, attrs = {}, ...kids) => {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === "class") e.className = v;
+    else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+    else if (v === true) e.setAttribute(k, "");
+    else if (v !== false && v != null) e.setAttribute(k, v);
+  }
+  for (const k of kids.flat()) if (k != null) e.append(k instanceof Node ? k : document.createTextNode(String(k)));
+  return e;
+};
+
+function brl(v) {
+  if (v === null || v === undefined || v === "") return "–";
+  const n = Number(v);
+  return (n < 0 ? "-" : "") + "R$ " + Math.abs(n).toLocaleString("pt-BR", {minimumFractionDigits: 2, maximumFractionDigits: 2});
+}
+function amtInput(v) {
+  if (v === null || v === undefined || v === "") return "";
+  return Number(v).toLocaleString("pt-BR", {minimumFractionDigits: 2, maximumFractionDigits: 2});
+}
+function parseAmt(s) {
+  s = String(s).replace(/R\$|\s/g, "");
+  if (!s) return null;
+  const neg = /^-|-$|^\(.*\)$/.test(s);
+  s = s.replace(/[-+()]/g, "");
+  if (s.includes(",")) s = s.replace(/\./g, "").replace(",", ".");
+  else if ((s.match(/\./g) || []).length > 1) s = s.replace(/\./g, "");
+  if (!/^\d+(\.\d+)?$/.test(s)) return NaN;
+  const n = Math.round(Number(s) * 100) / 100;
+  return neg ? -n : n;
+}
+const fmtDate = iso => iso ? iso.split("-").reverse().join("/") : "–";
+function parseDate(s) {
+  const m = /^\s*(\d{1,2})\/(\d{1,2})\/(\d{2}|\d{4})\s*$/.exec(s);
+  if (!m) return null;
+  const y = m[3].length === 2 ? 2000 + Number(m[3]) : Number(m[3]);
+  const d = new Date(Date.UTC(y, Number(m[2]) - 1, Number(m[1])));
+  if (d.getUTCDate() !== Number(m[1]) || d.getUTCMonth() !== Number(m[2]) - 1) return null;
+  return d.toISOString().slice(0, 10);
+}
+
+function options() {
+  return {
+    ocr: $("#o-ocr").value, exclude_sweeps: $("#o-sweeps").checked,
+  };
+}
+function ofxOptions() {
+  return {
+    card_date: $("#o-carddate").value, invert_card_sign: $("#o-invert").checked,
+    ascii: $("#o-ascii").checked, detailed_types: $("#o-detailed").checked,
+  };
+}
+
+async function api(path, body, raw) {
+  const r = await fetch(path, {
+    method: "POST",
+    headers: raw ? raw.headers : {"Content-Type": "application/json", "X-Token": TOKEN},
+    body: raw ? raw.body : JSON.stringify(body),
+  });
+  if (!r.ok) {
+    let j = {};
+    try { j = await r.json(); } catch (e) { j = {error: r.statusText}; }
+    const err = new Error(j.error || r.statusText);
+    err.info = j; err.status = r.status;
+    throw err;
+  }
+  return r;
+}
+
+// ---------------------------------------------------------------- files
+function addFiles(list) {
+  for (const f of list) {
+    const item = {key: ++seq, name: f.name, state: "queued", file: f};
+    files.push(item);
+    if (!current) current = item;
+    queue = queue.then(() => upload(item));
+  }
+  renderFiles(); renderReview();
+}
+
+async function upload(item) {
+  item.state = "working"; renderFiles(); if (current === item) renderReview();
+  try {
+    const r = await api("/api/upload", null, {
+      headers: {"X-Token": TOKEN, "X-Filename": encodeURIComponent(item.name),
+                "X-Options": encodeURIComponent(JSON.stringify(options())),
+                "Content-Type": "application/octet-stream"},
+      body: item.file,
+    });
+    loaded(item, await r.json());
+  } catch (e) { failed(item, e); }
+  renderFiles(); if (current === item) renderReview();
+}
+
+async function reconvert(item, extra = {}) {
+  item.state = "working"; item.error = null; renderFiles(); if (current === item) renderReview();
+  try {
+    const r = await api("/api/reconvert", {id: item.id, options: {...options(), ...item.override, ...extra}});
+    loaded(item, await r.json());
+  } catch (e) { failed(item, e); }
+  renderFiles(); if (current === item) renderReview();
+}
+
+function loaded(item, data) {
+  item.id = data.id; item.data = data; item.original = data; item.state = "done"; item.error = null; item.needPw = false;
+  item.override = item.override || {};
+  item.balances = {};
+  item.rows = data.transactions.map(t => ({
+    ref: t.ref, date: t.date, amount: Number(t.amount), description: t.description, memo: t.memo,
+    flags: t.flags, balance: t.balance, include: true, reviewed: false, dirty: false,
+  }));
+}
+function failed(item, e) {
+  if (e.info && e.info.id) item.id = e.info.id;
+  item.state = "error"; item.error = e.message;
+  item.needPw = !!(e.info && e.info.password_required);
+}
+
+function status(item) {
+  if (item.state === "queued") return ["unk", "na fila"];
+  if (item.state === "working") return ["unk", "processando"];
+  if (item.state === "error") return item.needPw ? ["warn", "senha"] : ["bad", "erro"];
+  const d = item.data;
+  if (!d.transactions.length) return ["bad", "sem lançamentos"];
+  if (d.check && d.check.status === "mismatch") return ["bad", "não confere"];
+  if (d.flagged) return ["warn", `revisar ${d.flagged}`];
+  if (d.check && d.check.status === "ok") return ["ok", "confere"];
+  return ["unk", "não verificado"];
+}
+
+function renderFiles() {
+  const ul = $("#files"); ul.replaceChildren();
+  for (const item of files) {
+    const [cls, label] = status(item);
+    const li = el("li", {class: item === current ? "sel" : "", onclick: () => { current = item; renderFiles(); renderReview(); }},
+      el("div", {class: "name"}, item.name),
+      el("div", {class: "meta"},
+        item.state === "working" ? el("span", {class: "spinner"}) : null,
+        el("span", {class: "chip " + cls}, label),
+        item.data ? `${item.data.bank} · ${item.data.kind === "card" ? "fatura" : "extrato"}` : ""));
+    if (item.needPw) {
+      const inp = el("input", {type: "password", placeholder: "senha do PDF", autocomplete: "off"});
+      const go = () => { if (inp.value) reconvert(item, {password: inp.value}); };
+      inp.addEventListener("keydown", e => { if (e.key === "Enter") go(); });
+      li.append(el("div", {class: "pw", onclick: e => e.stopPropagation()}, inp, el("button", {onclick: go}, "Abrir")));
+      if (item.error && item.error !== "PDF protegido por senha") li.append(el("div", {class: "err"}, item.error));
+    } else if (item.state === "error") {
+      li.append(el("div", {class: "err"}, item.error));
+    }
+    ul.append(li);
+  }
+  $("#zip").disabled = !files.some(f => f.state === "done" && f.rows.some(r => r.include));
+}
+
+// ---------------------------------------------------------------- review
+let recheckTimer = null;
+function edited(item) {
+  clearTimeout(recheckTimer);
+  recheckTimer = setTimeout(() => recheck(item), 350);
+}
+function reviewPayload(item) {
+  const rows = [];
+  for (const r of item.rows) {
+    const row = {ref: r.ref, include: r.include, reviewed: r.reviewed, date: r.date, amount: r.amount, description: r.description};
+    rows.push(row);
+  }
+  return {id: item.id, rows, ...item.balances, options: ofxOptions()};
+}
+function invalidRows(item) {
+  return item.rows.filter(r => r.include && (r.amount === null || Number.isNaN(r.amount) || !r.date));
+}
+async function recheck(item) {
+  if (invalidRows(item).length) { renderFiles(); if (current === item) renderReview(true); return; }
+  try {
+    const r = await api("/api/review", reviewPayload(item));
+    const d = await r.json();
+    item.data = d;
+    // keep local rows, refresh flags from the server for included rows
+    let i = 0;
+    for (const row of item.rows) {
+      if (!row.include) continue;
+      const t = d.transactions[i++];
+      if (t) row.flags = t.flags;
+    }
+    item.error = null;
+  } catch (e) { item.error = e.message; }
+  renderFiles(); if (current === item) renderReview(true);
+}
+
+function renderReview(keepFocus) {
+  const box = $("#review");
+  const item = current;
+  if (!item) { box.replaceChildren(el("div", {id: "empty"}, "Nenhum arquivo ainda. Arraste um extrato ou fatura em PDF (também escaneado) ou uma foto.")); return; }
+  if (item.state !== "done") {
+    const msg = item.state === "error" ? (item.needPw ? "Digite a senha do PDF na lista à esquerda." : item.error)
+      : el("span", {}, el("span", {class: "spinner"}), " Lendo ", item.name, "… (PDFs escaneados podem levar alguns segundos por página)");
+    box.replaceChildren(el("h2", {}, item.name), el("p", {}, msg));
+    return;
+  }
+  // keep focus/caret when re-rendering after a recheck
+  const active = document.activeElement;
+  const focusKey = keepFocus && active && active.dataset ? active.dataset.k : null;
+  const caret = focusKey && active.selectionStart != null ? [active.selectionStart, active.selectionEnd] : null;
+
+  const d = item.data;
+  const card = d.kind === "card";
+  const chk = d.check || {status: "unverified", detail: ""};
+  const chkLabel = {ok: "Confere", mismatch: "Não confere", unverified: "Não verificado"}[chk.status] || "?";
+
+  const bankSel = el("select", {onchange: e => { item.override.bank = e.target.value; reconvert(item); }},
+    el("option", {value: ""}, "detectar automaticamente"),
+    BANKS.map(b => el("option", {value: b.key, selected: item.override.bank === b.key}, `${b.code} ${b.name}`)));
+  const kindSel = el("select", {onchange: e => { item.override.kind = e.target.value; reconvert(item); }},
+    el("option", {value: ""}, "detectar"),
+    el("option", {value: "checking", selected: item.override.kind === "checking"}, "extrato"),
+    el("option", {value: "card", selected: item.override.kind === "card"}, "fatura"));
+
+  const balInput = (key, label) => el("div", {class: "card"}, el("div", {class: "k"}, label),
+    el("input", {type: "text", "data-k": "bal-" + key, placeholder: "não encontrado no PDF", value: item.balances[key] !== undefined ? item.balances[key] : amtInput(d[key]),
+      oninput: e => { item.balances[key] = e.target.value; edited(item); }}));
+
+  const cards = el("div", {class: "cards"},
+    el("div", {class: "card"}, el("div", {class: "k"}, "Banco"), el("div", {class: "v"}, `${d.bank} (${d.bank_code})`),
+      el("div", {class: "small"}, "layout ", d.layout), bankSel),
+    el("div", {class: "card"}, el("div", {class: "k"}, "Documento"), el("div", {class: "v"}, card ? "Fatura de cartão" : "Extrato de conta"),
+      el("div", {class: "small"}, d.used_ocr ? "lido por OCR" : "PDF com texto"), kindSel),
+    el("div", {class: "card"}, el("div", {class: "k"}, card ? "Cartão" : "Conta"),
+      el("div", {class: "v"}, card ? (d.card_last4 ? "final " + d.card_last4 : "–") : (d.account || "não identificada")),
+      el("div", {class: "small"}, d.branch ? "agência " + d.branch : "")),
+    el("div", {class: "card"}, el("div", {class: "k"}, "Período"), el("div", {class: "v"}, `${fmtDate(d.period[0])} a ${fmtDate(d.period[1])}`),
+      card ? el("div", {class: "small"}, "vencimento ", fmtDate(d.due_date)) : null),
+    card ? balInput("bill_total", "Total da fatura (R$)") : balInput("opening_balance", "Saldo inicial (R$)"),
+    card ? null : balInput("closing_balance", "Saldo final (R$)"),
+    el("div", {class: "card"}, el("div", {class: "k"}, "Lançamentos"), el("div", {class: "v"}, d.count),
+      el("div", {class: "small"}, el("span", {class: "pos"}, "entradas ", brl(d.total_in)), " · ", el("span", {class: "neg"}, "saídas ", brl(d.total_out)))),
+  );
+
+  const check = el("div", {class: "check " + chk.status}, el("b", {}, "Conferência: " + chkLabel), el("span", {}, chk.detail));
+  const warns = (d.warnings || []).filter(w => !w.startsWith("saldos não conferem"));
+  const warnBox = warns.length ? el("ul", {class: "warnings"}, warns.map(w => el("li", {}, w))) : null;
+  const bad = invalidRows(item);
+
+  const onlyFlag = !!item.onlyFlagged;
+  const tbody = el("tbody");
+  item.rows.forEach((r, idx) => {
+    const flagged = r.flags && r.flags.length && !r.reviewed;
+    if (onlyFlag && !flagged) return;
+    const k = `${item.key}-${idx}`;
+    const invalid = r.include && (!r.date || r.amount === null || Number.isNaN(r.amount));
+    const tr = el("tr", {class: (flagged || invalid ? "flag " : "") + (r.include ? "" : "off")},
+      el("td", {}, el("input", {type: "checkbox", title: "incluir no OFX", checked: r.include,
+        onchange: e => { r.include = e.target.checked; renderReview(); edited(item); }})),
+      el("td", {style: "width:118px"}, el("input", {type: "text", value: r._rawDate !== undefined ? r._rawDate : fmtDate(r.date),
+        "data-k": "d" + k, placeholder: "dd/mm/aaaa", inputmode: "numeric",
+        oninput: e => { r._rawDate = e.target.value; r.date = parseDate(e.target.value); r.dirty = true; edited(item); }})),
+      el("td", {}, el("input", {type: "text", value: r.description, "data-k": "t" + k,
+          oninput: e => { r.description = e.target.value; r.dirty = true; edited(item); }}),
+        r.memo && r.memo !== r.description ? el("div", {class: "memo"}, r.memo) : null),
+      el("td", {class: "amt", style: "width:130px"}, el("input", {type: "text", value: r._raw !== undefined ? r._raw : amtInput(r.amount), "data-k": "a" + k,
+        class: (r.amount < 0 ? "neg" : "pos"),
+        oninput: e => { r._raw = e.target.value; r.amount = parseAmt(e.target.value); r.dirty = true; edited(item); }})),
+      el("td", {class: "num"}, r.balance != null ? brl(r.balance) : ""),
+      el("td", {style: "width:210px"},
+        invalid ? el("div", {class: "err"}, !r.date ? "data inválida" : "valor inválido") : null,
+        flagged ? el("div", {class: "flags"}, r.flags.join("; ")) : null,
+        r.flags && r.flags.length ? el("label", {class: "opt small"}, el("input", {type: "checkbox", checked: r.reviewed,
+          onchange: e => { r.reviewed = e.target.checked; renderReview(); edited(item); }}), "conferido") : null),
+    );
+    tbody.append(tr);
+  });
+  const table = el("div", {class: "tablewrap"}, el("table", {},
+    el("thead", {}, el("tr", {}, el("th", {}, ""), el("th", {}, "Data"), el("th", {}, "Descrição"),
+      el("th", {style: "text-align:right"}, "Valor (R$)"), el("th", {style: "text-align:right"}, "Saldo no PDF"), el("th", {}, "Avisos"))),
+    tbody));
+
+  const nFlag = item.rows.filter(r => r.include && r.flags && r.flags.length && !r.reviewed).length;
+  const toolbar = el("div", {class: "toolbar"},
+    el("label", {class: "opt"}, el("input", {type: "checkbox", checked: onlyFlag, onchange: e => { item.onlyFlagged = e.target.checked; renderReview(); }}),
+      `Mostrar só o que precisa de revisão (${nFlag})`),
+    el("span", {class: "grow"}),
+    el("button", {onclick: () => { item.rows.push({ref: null, date: d.period[1] || null, amount: 0, description: "", flags: ["incluído manualmente"],
+      include: true, reviewed: false, dirty: true}); item.onlyFlagged = false; renderReview(); edited(item); }}, "+ Adicionar lançamento"),
+    el("button", {onclick: () => { loaded(item, {...item.original, id: item.id}); item.balances = {}; renderReview(); recheck(item); }}, "Desfazer edições"));
+
+  const dl = el("button", {class: "primary", disabled: !!bad.length || !item.rows.some(r => r.include), onclick: () => download(item)}, "Baixar " + d.ofx_name);
+  const foot = el("div", {class: "foot"},
+    bad.length ? el("span", {class: "err"}, `${bad.length} linha(s) com data ou valor inválido`) : null,
+    item.error ? el("span", {class: "err"}, item.error) : null,
+    chk.status === "mismatch" ? el("span", {class: "small"}, "Os saldos não conferem: revise antes de importar.") : null,
+    dl);
+
+  box.replaceChildren(...[el("h2", {style: "margin:0 0 10px;font-size:16px"}, item.name), check, cards, warnBox, toolbar, table, foot].filter(Boolean));
+  if (focusKey) {
+    const f = box.querySelector(`[data-k="${CSS.escape(focusKey)}"]`);
+    if (f) { f.focus(); if (caret && f.setSelectionRange) try { f.setSelectionRange(...caret); } catch (e) {} }
+  }
+}
+
+async function saveBlob(resp, fallback) {
+  const blob = await resp.blob();
+  const cd = resp.headers.get("Content-Disposition") || "";
+  const m = /filename\*=UTF-8''([^;]+)/.exec(cd) || /filename=([^;]+)/.exec(cd);
+  const name = m ? decodeURIComponent(m[1]) : fallback;
+  const a = el("a", {href: URL.createObjectURL(blob), download: name});
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+async function download(item) {
+  try { await saveBlob(await api("/api/ofx", reviewPayload(item)), item.data.ofx_name); item.error = null; }
+  catch (e) { item.error = e.message; }
+  renderReview();
+}
+$("#zip").addEventListener("click", async () => {
+  const items = files.filter(f => f.state === "done" && f.rows.some(r => r.include) && !invalidRows(f).length).map(reviewPayload);
+  try { await saveBlob(await api("/api/zip", {items}), "ofx.zip"); }
+  catch (e) { alertBox(e.message); }
+});
+function alertBox(msg) { const err = el("div", {class: "err"}, msg); $("#files").after(err); setTimeout(() => err.remove(), 6000); }
+
+// ---------------------------------------------------------------- drag and drop
+const drop = $("#drop"), picker = $("#picker");
+drop.addEventListener("click", () => picker.click());
+drop.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") picker.click(); });
+picker.addEventListener("change", () => { addFiles(picker.files); picker.value = ""; });
+for (const ev of ["dragenter", "dragover"]) document.addEventListener(ev, e => { e.preventDefault(); drop.classList.add("over"); });
+for (const ev of ["dragleave", "drop"]) document.addEventListener(ev, e => { e.preventDefault(); if (ev === "drop" || !e.relatedTarget) drop.classList.remove("over"); });
+document.addEventListener("drop", e => { if (e.dataTransfer && e.dataTransfer.files.length) addFiles(e.dataTransfer.files); });
+for (const id of ["#o-carddate", "#o-invert", "#o-ascii", "#o-detailed"]) $(id).addEventListener("change", () => renderReview());
+for (const id of ["#o-ocr", "#o-sweeps"]) $(id).addEventListener("change", () => {
+  for (const f of files) if (f.state === "done") queue = queue.then(() => reconvert(f));
+});
+</script>
+</body>
+</html>
