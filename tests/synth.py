@@ -306,18 +306,37 @@ def r_picpay_checking(s: Checking):
 
 
 def r_inter_checking(s: Checking):
-    head = ["Banco Inter S.A.   Extrato conta corrente   inter.co",
-            f"Período: {dmy(s.start)} a {dmy(s.end)}"]
-    rows = [f"Saldo anterior: R$ {brl(s.opening)}"]
+    """Inter app/internet-banking export: no opening line, one header per day with the day's
+    closing balance, rows "Tipo: "contraparte"" with value and running balance in two columns.
+    The 'Saldo total' block at the top is the balance on the request date, not the period's."""
+    def money(v: D) -> str:
+        return f"{'-' if v < 0 else ''}R$ {brl(v)}"
+
+    head = ["inter   Solicitado em: " + dmy(s.end + timedelta(days=10)) + " - 19h11",
+            "FULANA DE TAL SILVA",
+            "CPF/CNPJ: ***.123.456-**  Instituição: Banco Inter, Agência: 0001-9, Conta: 1234567-8",
+            f"Período: {dmy(s.start)} a {dmy(s.end)}",
+            [(40, "Saldo total"), (150, "Saldo disponível:"), (260, "Saldo bloqueado:")],
+            [(40, "R$ 9.876,54"), (150, "R$ 9.876,54"), (260, "R$ 0,00")],
+            "(bloqueado + disponível)"]
+    rows = []
     by_day: dict[date, list[CTx]] = {}
     for t in s.txs:
         by_day.setdefault(t.date, []).append(t)
-    for d, ts in by_day.items():
-        bal = ts[-1].balance
-        rows.append(f"{d.day} de {MES_FULL[d.month - 1]} de {d.year} Saldo do dia: {'-' if bal < 0 else ''}R$ {brl(bal)}")
-        for t in ts:
-            rows.append(f'{t.desc.title()} {"-" if t.amount < 0 else ""}R$ {brl(t.amount)} '
-                        f'{"-" if t.balance < 0 else ""}R$ {brl(t.balance)}')
+    for i, (d, ts) in enumerate(by_day.items()):
+        hdr = f"{d.day} de {MES_FULL[d.month - 1].capitalize()} de {d.year} Saldo do dia: {money(ts[-1].balance)}"
+        rows.append([(40, hdr), (400, "Valor"), (470, "Saldo por transação")] if i == 0 else hdr)
+        for j, t in enumerate(ts):
+            kind, _, who = t.desc.partition(" ")
+            label = {"PIX": "Pix enviado" if t.amount < 0 else "Pix recebido"}.get(kind, kind.title())
+            if kind == "PIX":
+                who = f"Cp :{60701190 + j}-" + " ".join(t.desc.split()[2:]).title()
+            else:
+                label, who = {"PAGTO": "Pagamento efetuado", "COMPRA": "Compra no debito"}.get(kind, "Lancamento"), t.desc.title()
+            rows.append([(45, f'{label}: "{who}"'), (400, money(t.amount)), (480, money(t.balance))])
+    rows += ["Fale com a gente",
+             [(40, "SAC: 0800 000 0000 (opção 09)"), (200, "Ouvidoria: 0800 000 0001"),
+              (360, "Deficiência de fala e audição: 0800 000 0002")]]
     return chunk(rows, 48, head), [(t.date, t.amount, t.desc.split()[0].title()) for t in s.txs]
 
 

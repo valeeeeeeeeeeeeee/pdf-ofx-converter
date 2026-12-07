@@ -214,9 +214,11 @@ BB has at least three extrato layouts in circulation ✅:
 
 ### 3.9 Inter (077)
 
-**Extrato** ⚠️
+**Extrato** ✅
 - Inter's app exports the statement as **PDF, OFX and CSV**, filterable up to 5 years back with at most 2 years per export ([Inter blog](https://blog.inter.co/super-extrato-inter)). For the checking account, the native OFX/CSV is better than PDF parsing.
-- PDF expected to group by day with a long-form date and a `Saldo do dia`, entries like `Pix enviado: "Name"  -R$ 50,00` with signed `R$` values. ❓ for exact strings.
+- **Confirmed on a real export (Dec 2026):** header `Solicitado em: dd/mm/aaaa - HHhMM`, holder, `CPF/CNPJ … Instituição: Banco Inter, Agência: 0001-9, Conta: …`, `Período: dd/mm/aaaa a dd/mm/aaaa`, then a `Saldo total / Saldo disponível / Saldo bloqueado` block that is the balance **on the request date** (not the period's closing). No `Saldo anterior` line.
+- One header per day, `2 de Outubro de 2026 Saldo do dia: R$ 0,25` (the day's closing balance); the first one carries the column titles `Valor | Saldo por transação`. Rows `Tipo: "contraparte"  -R$ 35,00  -R$ 34,75` (value, running balance; both signed with a leading `-`). Pix rows read `Pix enviado: "Cp :60701190-Nome"` (`Cp :<8 digits>-` is stripped from the description). Other types seen: `Pix recebido`, `Aplicacao` / `Resgate` (`CDB PORQUINHO`), `Pagamento efetuado`, `Debito automatico`. Footer `Fale com a gente / SAC / Ouvidoria`.
+- Opening balance = first running balance minus its value; closing = last `Saldo do dia`. OCR slips seen on a scan: `Saldo do cia`, `RS` for `R$`, `;` for `:`.
 
 **Fatura** ❓ Expected `Data | Movimentação | Beneficiário | Valor` with long-form dates and `+ R$` for credits.
 
