@@ -134,6 +134,16 @@ def csp(extra_connect: str = "") -> str:
             "font-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'")
 
 
+def build_id() -> str:
+    """Short hash of the code the page runs (app.js + the Python package). It goes into the URLs
+    of those files so a browser never mixes a cached old copy with a new page, and into
+    version.json so an open or cached page can notice a newer deploy and reload."""
+    h = hashlib.sha256((ROOT / "site" / "app.js").read_bytes())
+    for p in sorted((ROOT / "pdf_ofx").rglob("*.py")):
+        h.update(p.relative_to(ROOT).as_posix().encode() + b"\0" + p.read_bytes())
+    return h.hexdigest()[:10]
+
+
 def index_html(config: dict, extra_connect: str) -> str:
     from pdf_ofx import __version__
     from pdf_ofx.parsers.banks import BANKS
@@ -142,7 +152,7 @@ def index_html(config: dict, extra_connect: str) -> str:
     banks = [{"key": b.key, "code": b.code, "name": b.name} for b in BANKS]
     html = (html.replace("__TOKEN__", "")
                 .replace("__BANKS__", json.dumps(banks, ensure_ascii=False))
-                .replace("__VERSION__", __version__)
+                .replace("__VERSION__", f"{__version__} ({config['build']})")
                 .replace("tudo processado neste computador", "tudo processado no seu navegador, nada é enviado"))
     head = (f'<meta http-equiv="Content-Security-Policy" content="{csp(extra_connect)}">\n'
             '<meta name="referrer" content="no-referrer">\n')
@@ -157,7 +167,7 @@ def index_html(config: dict, extra_connect: str) -> str:
     scripts = (f'<script>window.PDFOFX_CONFIG = {json.dumps(config, ensure_ascii=False)};</script>\n'
                '<script src="vendor/pyodide/pyodide.js"></script>\n'
                '<script src="vendor/tesseract/tesseract.min.js"></script>\n'
-               '<script src="app.js"></script>\n')
+               f'<script src="app.js?v={config["build"]}"></script>\n')
     return html.replace("<script>\n\"use strict\";", scripts + "<script>\n\"use strict\";", 1)
 
 
@@ -218,11 +228,14 @@ def build(out: Path, offline_ok: bool = False) -> None:
     (out / "py" / "pdf_ofx.zip").write_bytes(app_zip())
     shutil.copy(ROOT / "site" / "app.js", out / "app.js")
 
+    bid = build_id()
+    (out / "version.json").write_text(json.dumps({"build": bid}), encoding="utf-8")
     config = {
         "pyodide": "vendor/pyodide/",
         "pyodidePackages": PYODIDE_PACKAGES,
         "wheels": wheels,
-        "pythonApp": "py/pdf_ofx.zip",
+        "pythonApp": f"py/pdf_ofx.zip?v={bid}",
+        "build": bid,
         "pdfjs": "./vendor/pdfjs/pdf.min.mjs",
         "pdfjsWorker": "vendor/pdfjs/pdf.worker.min.mjs",
         "tesseract": {"workerPath": "vendor/tesseract/worker.min.js", "corePath": "vendor/tesseract-core",
