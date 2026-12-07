@@ -6,6 +6,7 @@ import logging
 import os
 import re
 import shutil
+import tempfile
 from pathlib import Path
 
 from .models import Document, Line, Page, Word
@@ -231,22 +232,38 @@ def _configure_tesseract(pytesseract) -> None:
             if (d / "tesseract.exe").is_file():
                 pytesseract.pytesseract.tesseract_cmd = str(d / "tesseract.exe")
                 break
-    if not os.environ.get("TESSDATA_PREFIX"):
-        exe = shutil.which(pytesseract.pytesseract.tesseract_cmd)
-        bundled = Path(exe).parent / "tessdata" if exe else None
-        if not (bundled and (bundled / "por.traineddata").is_file()):
-            for d in _windows_tesseract_dirs():
-                if (d / "tessdata" / "por.traineddata").is_file():
-                    os.environ["TESSDATA_PREFIX"] = str(d / "tessdata")
-                    break
-    prefix = os.environ.get("TESSDATA_PREFIX")
-    if prefix and not prefix.isascii():
-        # Tesseract handles paths and messages in the ANSI code page: a user folder like
-        # C:\Users\Álvaro makes it fail and pytesseract then dies decoding its message as UTF-8.
-        # The 8.3 short name (C:\Users\LVARO~1\...) is plain ASCII.
-        short = short_path(prefix)
-        if short.isascii():
-            os.environ["TESSDATA_PREFIX"] = short
+    # Tesseract handles paths in the ANSI code page: data or temp files under a user folder like
+    # C:\Users\Álvaro can fail to open. Always hand it an ASCII folder that has 'por'.
+    tessdata = windows_tessdata_dir(pytesseract.pytesseract.tesseract_cmd)
+    if tessdata:
+        os.environ["TESSDATA_PREFIX"] = tessdata
+    tmp = tempfile.gettempdir()
+    if not tmp.isascii():
+        tmp = short_path(tmp)
+        if not tmp.isascii():
+            tmp = os.path.join(os.environ.get("ProgramData", r"C:\ProgramData"), "pdf-ofx", "tmp")
+            os.makedirs(tmp, exist_ok=True)
+        tempfile.tempdir = tmp  # pytesseract writes its input image and output here
+
+
+WINDOWS_TESSDATA = os.path.join(os.environ.get("ProgramData", r"C:\ProgramData"), "pdf-ofx", "tessdata")
+
+
+def windows_tessdata_dir(tesseract_cmd: str = "tesseract") -> str | None:
+    """First tessdata folder with Portuguese data whose path is ASCII (or has an ASCII 8.3 name).
+
+    Looks at TESSDATA_PREFIX, %ProgramData%\\pdf-ofx\\tessdata (no admin needed, no accents),
+    the folder next to tesseract.exe, then the usual install folders."""
+    exe = shutil.which(tesseract_cmd)
+    cands = [os.environ.get("TESSDATA_PREFIX"), WINDOWS_TESSDATA, str(Path(exe).parent / "tessdata") if exe else None]
+    cands += [str(d / "tessdata") for d in _windows_tesseract_dirs()]
+    for c in cands:
+        if not c or not os.path.isfile(os.path.join(c, "por.traineddata")):
+            continue
+        p = c if c.isascii() else short_path(c)
+        if p.isascii():
+            return p
+    return None
 
 
 def short_path(path: str) -> str:

@@ -69,12 +69,27 @@ def test_accented_tessdata_path_is_made_ascii(tmp_path, monkeypatch):
 
     d = tmp_path / "Álvaro" / "tessdata"
     d.mkdir(parents=True)
+    (d / "por.traineddata").write_bytes(b"")
     monkeypatch.setenv("TESSDATA_PREFIX", str(d))
+    monkeypatch.setattr(extract, "WINDOWS_TESSDATA", str(tmp_path / "nada"))
+    monkeypatch.setattr(extract, "_windows_tesseract_dirs", lambda: [])
+    monkeypatch.setattr(pytesseract.pytesseract, "tesseract_cmd", "nao-existe.exe")
     extract._configure_tesseract(pytesseract)
     prefix = os.environ["TESSDATA_PREFIX"]
     if extract.short_path(str(d)) == str(d):
         pytest.skip("8.3 short names disabled on this volume")
     assert prefix.isascii() and os.path.samefile(prefix, d)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows only")
+def test_missing_tessdata_prefix_falls_back_to_ascii_folder(tmp_path, monkeypatch):
+    # e.g. a folder only an app-container (MSIX) process could see: skip it, use the shared one
+    good = tmp_path / "tessdata"
+    good.mkdir()
+    (good / "por.traineddata").write_bytes(b"")
+    monkeypatch.setenv("TESSDATA_PREFIX", str(tmp_path / "Álvaro" / "nao-existe"))
+    monkeypatch.setattr(extract, "WINDOWS_TESSDATA", str(good))
+    assert extract.windows_tessdata_dir("nao-existe.exe") == extract.short_path(str(good))
 
 
 def test_tesseract_message_decode_error_becomes_readable(monkeypatch):
