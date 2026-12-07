@@ -89,6 +89,7 @@ def apply_review(original: Statement, edits: dict) -> Statement:
                     t.flags = [f for f in t.flags if f != "descrição não encontrada"]
             if r.get("reviewed"):
                 t.flags = []
+                t.reviewed = True
             if ref is None and not r.get("reviewed"):
                 t.flags.append("incluído manualmente")
             txs.append(t)

@@ -312,12 +312,13 @@ async function recheck(item) {
     const r = await api("/api/review", reviewPayload(item));
     const d = await r.json();
     item.data = d;
-    // keep local rows, refresh flags from the server for included rows
+    // keep local rows, refresh flags from the server for included rows. A row marked "conferido"
+    // comes back without flags: keep its own, so the checkbox stays there to be unchecked.
     let i = 0;
     for (const row of item.rows) {
       if (!row.include) continue;
       const t = d.transactions[i++];
-      if (t) row.flags = t.flags;
+      if (t && !row.reviewed) row.flags = t.flags;
     }
     item.error = null;
   } catch (e) { item.error = e.message; }

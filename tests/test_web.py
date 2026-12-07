@@ -83,6 +83,47 @@ def test_review_exclude_add_and_reviewed(card):
     assert out.check.status == "mismatch"
 
 
+def test_reviewed_row_clears_balance_warning(server, checking):
+    """Marking the row the balance check flagged as "conferido" must clear the row flag, the file's
+    "revisar" count and the "saldos não conferem" warning; unchecking brings them back."""
+    status, _, body = _upload(server, checking[0])
+    assert status == 200
+    up = json.loads(body)
+    rows = [{"ref": i, "date": t["date"], "amount": t["amount"], "description": t["description"],
+             "include": True, "reviewed": False} for i, t in enumerate(up["transactions"])]
+    rows[3]["amount"] = str(Decimal(rows[3]["amount"]) + Decimal("90.00"))  # e.g. an OCR misread kept as is
+
+    def review():
+        status, _, body = _post(server + "/api/review", {"id": up["id"], "rows": rows})
+        assert status == 200
+        return json.loads(body)
+
+    bad = review()
+    assert bad["check"]["status"] == "mismatch" and bad["flagged"] == 1
+    flagged = [i for i, t in enumerate(bad["transactions"]) if t["flags"]]
+    assert len(flagged) == 1
+    rows[flagged[0]]["reviewed"] = True
+    ok = review()
+    assert ok["check"]["status"] == "ok", ok["check"]
+    assert "conferida" in ok["check"]["detail"]
+    assert ok["flagged"] == 0
+    assert not any(t["flags"] for t in ok["transactions"])
+    assert not any(w.startswith("saldos não conferem") for w in ok["warnings"])
+    rows[flagged[0]]["reviewed"] = False
+    again = review()
+    assert again["check"]["status"] == "mismatch" and again["flagged"] == 1
+
+
+def test_reviewed_flag_is_not_readded_by_validation(checking):
+    st = convert_document(load_document(checking[0]))
+    rows = _rows(st)
+    for r in rows:
+        r["reviewed"] = True
+    rows[3]["amount"] = str(Decimal(rows[3]["amount"]) + Decimal("1.00"))
+    out = apply_review(st, {"rows": rows})
+    assert out.flagged == [] and all(t.flags == [] for t in out.transactions)
+
+
 def test_review_rejects_bad_input(card):
     st = convert_document(load_document(card[0]))
     with pytest.raises(ReviewError):
